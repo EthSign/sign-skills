@@ -36,6 +36,11 @@ if mode == "timeout_partial":
     print('{"type":', end="", flush=True)
 if mode in ("timeout", "timeout_partial"):
     time.sleep(30)
+if mode == "held":
+    # Stays running until the test releases it, then succeeds.
+    release, deadline = Path(os.environ["DELEGATOR_TEST_RELEASE"]), time.monotonic() + 30
+    while not release.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
 if mode == "malformed":
     print("not JSON", flush=True)
 if mode == "null_item":
@@ -50,6 +55,10 @@ if mode != "missing_turn":
         "input_tokens": 100, "cached_input_tokens": 20, "output_tokens": 0 if mode == "zero_usage" else 50}}))
 if mode == "source_changed":
     Path(os.environ["DELEGATOR_TEST_SOURCE"]).write_text("changed during review", encoding="utf-8")
+if mode == "source_committed":
+    # HEAD moves while the working tree's content stays exactly as it was frozen.
+    for command in (["add", "--all"], ["commit", "--quiet", "-m", "committed during review"]):
+        subprocess.run(["git", "-C", os.environ["DELEGATOR_TEST_COMMIT"], *command], check=True)
 if mode != "missing_final":
     result = {"complete": mode != "partial", "summary": "Offline fixture", "findings": [], "limitations": []}
     if mode == "many_findings":
@@ -59,6 +68,25 @@ if mode != "missing_final":
         # Report what the code-grounded snapshot actually contains.
         snapshot = next(line.split(": ", 1)[1] for line in prompt.splitlines() if line.startswith("Snapshot: "))
         result["summary"] = (Path(snapshot) / "a.txt").read_text(encoding="utf-8")
+    if mode in ("list_snapshot", "git_in_snapshot"):
+        snapshot = Path(next(line.split(": ", 1)[1] for line in prompt.splitlines() if line.startswith("Snapshot: ")))
+    if mode == "list_snapshot":
+        files = [path for path in sorted(snapshot.rglob("*")) if path.is_file() and ".git" not in path.relative_to(snapshot).parts]
+        result["summary"] = json.dumps({
+            "files": {path.relative_to(snapshot).as_posix(): path.read_text(encoding="utf-8") for path in files},
+            "executable": [path.relative_to(snapshot).as_posix() for path in files if path.stat().st_mode & 0o100]})
+    if mode == "git_in_snapshot":
+        # What a sandboxed reviewer can learn by running read-only Git inside the snapshot.
+        def inspect(*command):
+            return subprocess.run(["git", "-C", str(snapshot), *command], check=True, capture_output=True, text=True).stdout
+        result["summary"] = json.dumps({
+            "log": inspect("log", "--format=%s").splitlines(),
+            "status": inspect("status", "--short").splitlines(),
+            "show_base": inspect("show", "HEAD~1:a.txt"),
+            "remotes": inspect("remote").splitlines(),
+            "refs": inspect("for-each-ref", "--format=%(refname)").splitlines(),
+            "git_directory_inside_snapshot": Path(inspect("rev-parse", "--absolute-git-dir").strip()).resolve()
+                                             == (snapshot / ".git").resolve()})
     if mode == "surrogate":
         # A lone surrogate is valid JSON but cannot be encoded as UTF-8 text.
         result["summary"] = "looks fine \ud83d"

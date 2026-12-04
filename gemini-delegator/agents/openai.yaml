@@ -1,0 +1,4 @@
+interface:
+  display_name: "Gemini Delegator"
+  short_description: "Ask Gemini for an independent read-only review"
+  default_prompt: "Use $gemini-delegator to ask Gemini through the Antigravity CLI for a bounded independent review."

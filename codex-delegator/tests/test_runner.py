@@ -20,6 +20,7 @@ FAKE = ROOT / "tests" / "fake_codex.py"
 spec = importlib.util.spec_from_file_location("delegator", ROOT / "scripts" / "invoke-codex.py")
 runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
+core = runner.core
 REAL_POPEN = subprocess.Popen
 
 
@@ -37,7 +38,7 @@ class RunnerTests(unittest.TestCase):
     def tearDown(self):
         for child in self.children:
             if child.poll() is None:
-                runner.stop_child(child)
+                core.stop_child(child)
         self.temp.cleanup()
 
     def fake_popen(self, command, **kwargs):
@@ -72,7 +73,7 @@ class RunnerTests(unittest.TestCase):
         stdout, stderr = io.StringIO(), io.StringIO()
         try:
             with patch.object(runner, "resolve_codex", return_value=sys.executable), \
-                 patch.object(runner.subprocess, "Popen", side_effect=self.fake_popen), \
+                 patch.object(core.subprocess, "Popen", side_effect=self.fake_popen), \
                  patch.dict(os.environ, {"DELEGATOR_TEST_MODE": mode,
                                          "DELEGATOR_TEST_AUTH": "1" if self.authenticated else "0", **(env or {})}), \
                  contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
@@ -89,17 +90,25 @@ class RunnerTests(unittest.TestCase):
         except (OSError, ValueError):
             return None
 
+    @staticmethod
+    def git_directory(repo):
+        """Every path under the source .git with its content hash: proof that a run wrote nothing there."""
+        listing = {}
+        for path in sorted((repo / ".git").rglob("*")):
+            listing[str(path.relative_to(repo))] = core.digest(path.read_bytes()) if path.is_file() else None
+        return listing
+
     def repository(self):
         repo = self.root / "repo"
         repo.mkdir()
-        runner.git(repo, "init")
-        runner.git(repo, "config", "user.email", "offline@example.invalid")
-        runner.git(repo, "config", "user.name", "Offline Test")
-        runner.git(repo, "config", "core.autocrlf", "false")
+        core.git(repo, "init")
+        core.git(repo, "config", "user.email", "offline@example.invalid")
+        core.git(repo, "config", "user.name", "Offline Test")
+        core.git(repo, "config", "core.autocrlf", "false")
         (repo / "a.txt").write_text("before\n", encoding="utf-8")
-        runner.git(repo, "add", ".")
-        runner.git(repo, "commit", "-m", "base")
-        return repo, runner.revision(repo, "HEAD")
+        core.git(repo, "add", ".")
+        core.git(repo, "commit", "-m", "base")
+        return repo, core.revision(repo, "HEAD")
 
     def test_success_and_safety_arguments(self):
         code, meta, directory = self.invoke()
@@ -165,36 +174,36 @@ class RunnerTests(unittest.TestCase):
     def test_committed_exact_range_cleanup(self):
         repo, base = self.repository()
         (repo / "a.txt").write_text("after\n", encoding="utf-8")
-        runner.git(repo, "commit", "-am", "head")
-        head = runner.revision(repo, "HEAD")
+        core.git(repo, "commit", "-am", "head")
+        head = core.revision(repo, "HEAD")
         (repo / "a.txt").write_text("unrelated dirty content\n", encoding="utf-8")
-        before = runner.git(repo, "status", "--porcelain")
+        before = core.git(repo, "status", "--porcelain")
         code, meta, directory = self.invoke(extra=["--repo", str(repo), "--base", base, "--head", head])
         self.assertEqual(code, 0, meta)
         self.assertEqual(meta["base"], base)
         self.assertEqual(meta["head"], head)
         self.assertNotIn(b"unrelated", (directory / "diff.patch").read_bytes())
-        self.assertEqual(before, runner.git(repo, "status", "--porcelain"))
+        self.assertEqual(before, core.git(repo, "status", "--porcelain"))
         self.assertFalse(Path(meta["snapshot"]).exists())
-        self.assertEqual(runner.git(repo, "worktree", "list", "--porcelain").count(b"worktree "), 1)
+        self.assertEqual(core.git(repo, "worktree", "list", "--porcelain").count(b"worktree "), 1)
 
     def test_working_tree_unicode_binary_and_untracked(self):
         repo, _ = self.repository()
         (repo / "a.txt").write_text("after\n", encoding="utf-8")
         (repo / "new staged.txt").write_bytes(b"\x00\xff\x00")
-        runner.git(repo, "add", "new staged.txt")
+        core.git(repo, "add", "new staged.txt")
         (repo / "untracked 测试.txt").write_text("untracked", encoding="utf-8")
-        before = runner.git(repo, "status", "--porcelain")
+        before = core.git(repo, "status", "--porcelain")
         code, meta, _ = self.invoke(extra=["--repo", str(repo), "--working-tree"])
         self.assertEqual(code, 0, meta)
         self.assertTrue(meta["source_unchanged"])
-        self.assertEqual(before, runner.git(repo, "status", "--porcelain"))
+        self.assertEqual(before, core.git(repo, "status", "--porcelain"))
 
     def test_deleted_staged_addition_fails_before_call(self):
         repo, _ = self.repository()
         added = repo / "added.txt"
         added.write_text("staged", encoding="utf-8")
-        runner.git(repo, "add", "added.txt")
+        core.git(repo, "add", "added.txt")
         added.unlink()
         code, meta, _ = self.invoke(extra=["--repo", str(repo), "--working-tree"])
         self.assertEqual(code, 1)
@@ -203,13 +212,13 @@ class RunnerTests(unittest.TestCase):
 
     def test_staged_deletion_with_untracked_replacement(self):
         repo, _ = self.repository()
-        runner.git(repo, "rm", "a.txt")
+        core.git(repo, "rm", "a.txt")
         (repo / "a.txt").write_text("replacement", encoding="utf-8")
-        before = runner.git(repo, "status", "--porcelain")
+        before = core.git(repo, "status", "--porcelain")
         code, meta, _ = self.invoke(extra=["--repo", str(repo), "--working-tree"])
         self.assertEqual(code, 0, meta)
         self.assertIn("a.txt", meta["untracked_files"])
-        self.assertEqual(before, runner.git(repo, "status", "--porcelain"))
+        self.assertEqual(before, core.git(repo, "status", "--porcelain"))
 
     def test_run_inside_repo_refused(self):
         repo, base = self.repository()
@@ -230,12 +239,12 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(self.children, [])
 
     def test_uncertain_process_cleanup_retains_temp(self):
-        real_stop = runner.stop_child
+        real_stop = core.stop_child
         def uncertain(child):
             if child.poll() is None:
                 real_stop(child)
-                raise runner.ProcessCleanupError("fixture uncertainty")
-        with patch.object(runner, "stop_child", side_effect=uncertain):
+                raise core.ProcessCleanupError("fixture uncertainty")
+        with patch.object(core, "stop_child", side_effect=uncertain):
             code, meta, _ = self.invoke("timeout", ["--timeout-seconds", "1"])
         self.assertEqual(code, 1)
         self.assertEqual(meta["status"], "cleanup_failed")
@@ -277,7 +286,7 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse(meta["complete"])
 
     def test_cleanup_failure_nonzero(self):
-        with patch.object(runner.shutil, "rmtree", side_effect=OSError("fixture cleanup failure")):
+        with patch.object(core.shutil, "rmtree", side_effect=OSError("fixture cleanup failure")):
             code, meta, _ = self.invoke(extra=["--dry-run"])
         self.assertEqual(code, 1)
         self.assertEqual(meta["status"], "cleanup_failed")
@@ -286,18 +295,18 @@ class RunnerTests(unittest.TestCase):
     def test_repository_location_validation(self):
         value = {"complete": True, "summary": "", "limitations": [], "findings": [
             {"priority": "P2", "file": "", "line": 0, "title": "plan", "body": "text"}]}
-        runner.validate_review(value)
+        core.validate_review(value)
         # The diff-mode prompt asks for this shape for plan or objective findings.
-        runner.validate_review(value, repository=True)
+        core.validate_review(value, repository=True)
         for name, line in (("", 1), ("a.txt", 0)):
             value["findings"][0].update(file=name, line=line)
             with self.subTest(file=name, line=line), self.assertRaises(ValueError):
-                runner.validate_review(value, repository=True)
+                core.validate_review(value, repository=True)
 
     def test_unlocated_finding_does_not_discard_a_diff_review(self):
         repo, base = self.repository()
         (repo / "a.txt").write_text("after\n", encoding="utf-8")
-        runner.git(repo, "commit", "-am", "head")
+        core.git(repo, "commit", "-am", "head")
         modes = (("committed", ["--base", base]), ("working", ["--working-tree"]))
         (repo / "a.txt").write_text("dirty\n", encoding="utf-8")
         for name, extra in modes:
@@ -323,22 +332,22 @@ class RunnerTests(unittest.TestCase):
         meta = {"status": "complete", "complete": True, "codex_started": True, "codex_start_attempted": True}
         output = io.StringIO()
         failure = UnicodeEncodeError("utf-8", "\ud83d", 0, 1, "surrogates not allowed")
-        with patch.object(runner, "write_json", side_effect=failure), contextlib.redirect_stderr(output):
-            runner.publish_terminal(self.root, meta, {"complete": True})
+        with patch.object(core, "write_json", side_effect=failure), contextlib.redirect_stderr(output):
+            core.publish_terminal(self.root, meta, {"complete": True}, "TEST_DELEGATION_")
         self.assertEqual(json.loads(output.getvalue().split("=", 1)[1])["status"], "artifact_error")
 
     def test_staged_submodule_in_working_tree_is_refused(self):
         repo, _ = self.repository()
         nested = repo / "vendor" / "lib"
         nested.mkdir(parents=True)
-        runner.git(nested, "init")
-        runner.git(nested, "config", "user.email", "offline@example.invalid")
-        runner.git(nested, "config", "user.name", "Offline Test")
+        core.git(nested, "init")
+        core.git(nested, "config", "user.email", "offline@example.invalid")
+        core.git(nested, "config", "user.name", "Offline Test")
         (nested / "lib.txt").write_text("nested content\n", encoding="utf-8")
-        runner.git(nested, "add", ".")
-        runner.git(nested, "commit", "-m", "nested")
-        runner.git(repo, "add", "vendor/lib")
-        self.assertIn(b"160000 ", runner.git(repo, "ls-files", "--stage"))
+        core.git(nested, "add", ".")
+        core.git(nested, "commit", "-m", "nested")
+        core.git(repo, "add", "vendor/lib")
+        self.assertIn(b"160000 ", core.git(repo, "ls-files", "--stage"))
         code, meta, _ = self.invoke(extra=["--repo", str(repo), "--working-tree"])
         self.assertEqual(code, 1)
         self.assertEqual(meta["status"], "error")
@@ -350,74 +359,201 @@ class RunnerTests(unittest.TestCase):
         repo, head = self.repository()
         (repo / "a.txt").write_text("changed\n", encoding="utf-8")
         (repo / "c.txt").write_text("tracked later\n", encoding="utf-8")
-        before = runner.git(repo, "status", "--porcelain")
+        before = core.git(repo, "status", "--porcelain")
         self.assertEqual(before, b" M a.txt\n?? c.txt\n")
         hostile = {"GIT_DIR": str(repo / ".git"), "GIT_WORK_TREE": str(repo), "GIT_INDEX_FILE": str(repo / ".git" / "index")}
         code, meta, directory = self.invoke("git_environment", ["--repo", str(repo), "--working-tree"], env=hostile)
         self.assertEqual(code, 0, meta)
         self.assertEqual(meta["head"], head)
-        # Snapshot preparation applies the diff with --index; that must land in the snapshot's index.
-        self.assertEqual(runner.git(repo, "status", "--porcelain"), before)
+        # Snapshot preparation stages into a private index; the inherited one must not be used instead.
+        self.assertEqual(core.git(repo, "status", "--porcelain"), before)
         self.assertEqual(json.loads((directory / "result.json").read_text(encoding="utf-8"))["review"]["summary"], "")
-        self.assertEqual(runner.git(repo, "worktree", "list", "--porcelain").count(b"worktree "), 1)
+        self.assertEqual(core.git(repo, "worktree", "list", "--porcelain").count(b"worktree "), 1)
 
-    def test_failed_worktree_add_leaves_no_registration(self):
+    def test_failed_snapshot_checkout_cleans_up_without_a_call(self):
         repo, base = self.repository()
         (repo / "a.txt").write_text("after\n", encoding="utf-8")
-        runner.git(repo, "commit", "-am", "head")
-        real_git = runner.git
-        for name, leave_locked in (("locked", True), ("clean", False)):
-            def failing(target, *args, **kwargs):
-                if args[:2] == ("worktree", "add"):
-                    if leave_locked:
-                        # What a killed `worktree add` leaves: a registered, locked, partial worktree.
-                        real_git(target, *args, **kwargs)
-                        real_git(target, "worktree", "lock", args[-2])
-                    raise RuntimeError("Git failed: simulated checkout timeout")
-                return real_git(target, *args, **kwargs)
-            with self.subTest(name=name), patch.object(runner, "git", side_effect=failing):
-                code, meta, _ = self.invoke(extra=["--repo", str(repo), "--base", base], name=name)
-                self.assertEqual(code, 1)
-                self.assertEqual(meta["status"], "error", meta)
-                self.assertIn("simulated checkout timeout", meta["error"])
-                self.assertTrue(meta["cleanup_complete"])
-                self.assertFalse(meta["codex_start_attempted"])
-            self.assertEqual(real_git(repo, "worktree", "list", "--porcelain").count(b"worktree "), 1)
-
-    def test_registered_worktree_that_cannot_be_removed_is_retained(self):
-        repo, base = self.repository()
-        (repo / "a.txt").write_text("after\n", encoding="utf-8")
-        runner.git(repo, "commit", "-am", "head")
-        real_git = runner.git
-        def stubborn(target, *args, **kwargs):
-            if args[:2] == ("worktree", "remove"):
-                raise RuntimeError("Git failed: simulated removal failure")
+        core.git(repo, "commit", "-am", "head")
+        before = self.git_directory(repo)
+        real_git = core.git
+        def failing(target, *args, **kwargs):
+            if "checkout-index" in args:
+                real_git(target, *args, **kwargs)  # What a killed checkout leaves: a partial snapshot.
+                raise RuntimeError("Git failed: simulated checkout timeout")
             return real_git(target, *args, **kwargs)
-        with patch.object(runner, "git", side_effect=stubborn):
+        with patch.object(core, "git", side_effect=failing):
             code, meta, _ = self.invoke(extra=["--repo", str(repo), "--base", base])
         self.assertEqual(code, 1)
-        self.assertEqual(meta["status"], "cleanup_failed")
-        self.assertIn("still registered", meta["cleanup_error"])
-        retained = Path(meta["retained_temp_directory"])
-        self.assertTrue((retained / "snapshot").is_dir())
-        real_git(repo, "worktree", "remove", "--force", str(retained / "snapshot"))
-        shutil.rmtree(retained)
+        self.assertEqual(meta["status"], "error", meta)
+        self.assertIn("simulated checkout timeout", meta["error"])
+        self.assertTrue(meta["cleanup_complete"])
+        self.assertFalse(meta["codex_start_attempted"])
+        self.assertFalse(Path(meta["run_directory"], "preflight.json").exists())
+        # Nothing was registered in the source, so there is nothing to unregister.
+        self.assertEqual(self.git_directory(repo), before)
+
+    def test_source_git_directory_is_never_written(self):
+        repo, base = self.repository()
+        core.git(repo, "config", "core.splitIndex", "true")
+        core.git(repo, "update-index", "--split-index")
+        (repo / "a.txt").write_text("after\n", encoding="utf-8")
+        core.git(repo, "commit", "-am", "head")
+        (repo / "a.txt").write_text("unstaged\n", encoding="utf-8")
+        (repo / "staged.bin").write_bytes(b"\x00\xff\x00")
+        core.git(repo, "add", "staged.bin")
+        (repo / "staged.bin").write_bytes(b"\x00\xff\x00 edited after staging")
+        (repo / "untracked.txt").write_text("untracked\n", encoding="utf-8")
+        before = self.git_directory(repo)
+        for name, extra in (("working", ["--working-tree"]), ("committed", ["--base", base]), ("grounded", ["--head", "HEAD"])):
+            with self.subTest(mode=name):
+                code, meta, _ = self.invoke(extra=["--repo", str(repo), *extra], name=name)
+                self.assertEqual(code, 0, meta)
+                # No object, index, lock, or worktree registration: the directory is byte-identical.
+                self.assertEqual(self.git_directory(repo), before)
+                self.assertFalse(Path(meta["snapshot"]).exists())
+
+    def test_working_tree_patch_and_snapshot_hold_the_state_on_disk(self):
+        repo, head = self.repository()
+        (repo / ".gitignore").write_text("*.log\n", encoding="utf-8")
+        (repo / "a.txt").write_text("unstaged edit\n", encoding="utf-8")
+        (repo / "staged.txt").write_text("staged\n", encoding="utf-8")
+        core.git(repo, "add", "staged.txt")
+        (repo / "staged.txt").write_text("staged, then edited\n", encoding="utf-8")
+        (repo / "forced.log").write_text("ignored but force-added\n", encoding="utf-8")
+        core.git(repo, "add", "-f", "forced.log")
+        (repo / "ignored.log").write_text("ignored\n", encoding="utf-8")
+        (repo / "tool.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+        (repo / "tool.sh").chmod(0o755)
+        code, meta, directory = self.invoke("list_snapshot", ["--repo", str(repo), "--working-tree"])
+        self.assertEqual(code, 0, meta)
+        seen = json.loads(json.loads((directory / "result.json").read_text(encoding="utf-8"))["review"]["summary"])
+        self.assertEqual(seen["files"], {".gitignore": "*.log\n", "a.txt": "unstaged edit\n", "forced.log": "ignored but force-added\n",
+                                         "staged.txt": "staged, then edited\n", "tool.sh": "#!/bin/sh\n"})
+        if os.name != "nt":
+            self.assertEqual(seen["executable"], ["tool.sh"])
+        self.assertEqual(sorted(meta["untracked_files"]), [".gitignore", "tool.sh"])
+        self.assertEqual(meta["base"], head)
+        # The patch is the whole change, untracked files included as additions.
+        patch_text = (directory / "diff.patch").read_bytes()
+        for name in (b"a.txt", b"staged.txt", b"forced.log", b"tool.sh", b".gitignore"):
+            self.assertIn(b"+++ b/" + name, patch_text)
+        self.assertNotIn(b"ignored.log", patch_text)
+        self.assertEqual(meta["diff_sha256"], core.digest(patch_text))
+        # Applied to the base commit, the patch reproduces what the reviewer saw.
+        replay = self.root / "replay"
+        core.git(repo, "worktree", "add", "--detach", str(replay), head)
+        core.git(replay, "apply", "--binary", "-", data=patch_text)
+        self.assertEqual({path.name: path.read_text(encoding="utf-8") for path in replay.iterdir() if path.is_file() and path.name != ".git"},
+                         seen["files"])
+
+    def test_snapshot_offers_read_only_git_without_the_source_repository(self):
+        repo, base = self.repository()
+        core.git(repo, "remote", "add", "origin", "https://token@example.invalid/private.git")
+        (repo / "a.txt").write_text("after\n", encoding="utf-8")
+        core.git(repo, "commit", "-am", "second commit")
+        (repo / "a.txt").write_text("working\n", encoding="utf-8")
+        (repo / "new.txt").write_text("new\n", encoding="utf-8")
+        code, meta, directory = self.invoke("git_in_snapshot", ["--repo", str(repo), "--working-tree"])
+        self.assertEqual(code, 0, meta)
+        seen = json.loads(json.loads((directory / "result.json").read_text(encoding="utf-8"))["review"]["summary"])
+        self.assertEqual(seen["log"], ["second commit", "base"])
+        self.assertEqual(seen["status"], ["M  a.txt", "A  new.txt"])
+        self.assertEqual(seen["show_base"], "before\n")
+        # The snapshot's Git directory is its own: none of the source's remotes, refs or configuration.
+        self.assertEqual(seen["remotes"], [])
+        self.assertEqual(seen["refs"], [])
+        self.assertTrue(seen["git_directory_inside_snapshot"])
+
+    def test_untracked_symlink_and_nested_repository_are_refused(self):
+        repo, _ = self.repository()
+        target = self.root / "outside.txt"
+        target.write_text("outside the repository", encoding="utf-8")
+        try:
+            (repo / "link").symlink_to(target)
+        except OSError:
+            self.skipTest("Symlinks are unavailable")
+        code, meta, _ = self.invoke(extra=["--repo", str(repo), "--working-tree"], name="link")
+        self.assertEqual(code, 1)
+        self.assertIn("Unsupported untracked path: link", meta["error"])
+        (repo / "link").unlink()
+        (repo / "nested").mkdir()
+        core.git(repo / "nested", "init")
+        (repo / "nested" / "inner.txt").write_text("inner", encoding="utf-8")
+        code, meta, _ = self.invoke(extra=["--repo", str(repo), "--working-tree"], name="nested")
+        self.assertEqual(code, 1)
+        self.assertIn("Unsupported untracked path", meta["error"])
+        self.assertEqual(self.children, [])
+
+    def test_source_drift_while_preparing_never_starts_a_call(self):
+        repo, _ = self.repository()
+        (repo / "a.txt").write_text("first\n", encoding="utf-8")
+        real_git = core.git
+        def drifting(target, *args, **kwargs):
+            output = real_git(target, *args, **kwargs)
+            if "checkout-index" in args:
+                (repo / "a.txt").write_text("edited while the snapshot was written\n", encoding="utf-8")
+            return output
+        with patch.object(core, "git", side_effect=drifting):
+            code, meta, _ = self.invoke(extra=["--repo", str(repo), "--working-tree"])
+        self.assertEqual(code, 1)
+        self.assertIn("Source changed while preparing", meta["error"])
+        self.assertFalse(meta["codex_start_attempted"])
+        self.assertFalse(meta["source_unchanged"])
+        self.assertEqual(self.children, [])
+
+    def test_snapshot_that_differs_from_the_frozen_tree_never_starts_a_call(self):
+        repo, _ = self.repository()
+        (repo / "a.txt").write_text("first\n", encoding="utf-8")
+        real_git = core.git
+        def corrupting(target, *args, **kwargs):
+            output = real_git(target, *args, **kwargs)
+            if "checkout-index" in args:
+                prefix = next(value for value in args if value.startswith("--prefix="))
+                Path(prefix.split("=", 1)[1], "a.txt").write_text("not what was frozen\n", encoding="utf-8")
+            return output
+        with patch.object(core, "git", side_effect=corrupting):
+            code, meta, _ = self.invoke(extra=["--repo", str(repo), "--working-tree"])
+        self.assertEqual(code, 1)
+        self.assertIn("Snapshot differs from the frozen source", meta["error"])
+        self.assertFalse(meta["codex_start_attempted"])
+
+    def test_same_size_edit_in_the_second_the_index_was_written_is_reviewed(self):
+        repo, _ = self.repository()
+        index = (repo / ".git" / "index").stat()
+        # Same size and, to Git's one-second cached stat, the same time as the committed file.
+        (repo / "a.txt").write_text("AFTER.\n", encoding="utf-8")
+        os.utime(repo / "a.txt", ns=(index.st_atime_ns, index.st_mtime_ns))
+        self.assertEqual(core.git(repo, "status", "--porcelain"), b" M a.txt\n")
+        time.sleep(1.1)  # The private copy of the index is made in a later second.
+        code, meta, directory = self.invoke(extra=["--repo", str(repo), "--working-tree"])
+        self.assertEqual(code, 0, meta)
+        self.assertIn(b"+AFTER.", (directory / "diff.patch").read_bytes())
+
+    def test_head_moving_under_an_unchanged_tree_is_source_drift(self):
+        repo, head = self.repository()
+        (repo / "a.txt").write_text("uncommitted", encoding="utf-8")
+        with patch.dict(os.environ, {"DELEGATOR_TEST_COMMIT": str(repo)}):
+            code, meta, _ = self.invoke("source_committed", ["--repo", str(repo), "--working-tree"])
+        self.assertEqual(code, 1)
+        self.assertEqual(meta["status"], "source_changed")
+        self.assertEqual(meta["head"], head)
+        self.assertNotEqual(core.revision(repo, "HEAD"), head)
 
     def test_git_timeout_is_bounded_and_applied(self):
-        self.addCleanup(setattr, runner, "GIT_TIMEOUT", runner.GIT_TIMEOUT)
+        self.addCleanup(setattr, core, "GIT_TIMEOUT", core.GIT_TIMEOUT)
         for index, value in enumerate(("4", "601")):
             code, meta, _ = self.invoke(extra=["--git-timeout-seconds", value], name=f"git-timeout-{index}")
             self.assertEqual(code, 1)
             self.assertFalse(meta["codex_start_attempted"])
             self.assertIn("Git timeout", meta["error"])
         self.assertEqual(self.invoke(extra=["--git-timeout-seconds", "300", "--dry-run"], name="git-timeout-ok")[0], 0)
-        self.assertEqual(runner.GIT_TIMEOUT, 300)
+        self.assertEqual(core.GIT_TIMEOUT, 300)
 
     def test_git_diff_prefix_overrides(self):
         repo, _ = self.repository()
         (repo / "a.txt").write_text("changed\n", encoding="utf-8")
         for index, (key, setting) in enumerate((("diff.noprefix", "true"), ("diff.srcPrefix", "old/"), ("diff.dstPrefix", "new/"))):
-            runner.git(repo, "config", key, setting)
+            core.git(repo, "config", key, setting)
             code, meta, directory = self.invoke(extra=["--repo", str(repo), "--working-tree"], name=f"prefix-{index}")
             self.assertEqual(code, 0, meta)
             self.assertIn(b"--- a/a.txt", (directory / "diff.patch").read_bytes())
@@ -431,7 +567,7 @@ class RunnerTests(unittest.TestCase):
         def alias(*args, **kwargs):
             actual = Path(real_mkdtemp(*args, **kwargs))
             return str(actual / ".." / actual.name)
-        with patch.object(runner.tempfile, "mkdtemp", side_effect=alias):
+        with patch.object(core.tempfile, "mkdtemp", side_effect=alias):
             code, meta, _ = self.invoke(extra=["--repo", str(repo), "--working-tree"])
         self.assertEqual(code, 0, meta)
         self.assertNotIn("..", Path(meta["snapshot"]).parts)
@@ -440,12 +576,12 @@ class RunnerTests(unittest.TestCase):
     def test_rooted_finding_paths_rejected_on_every_platform(self):
         value = {"complete": True, "summary": "", "limitations": [], "findings": [
             {"priority": "P2", "file": "src/a.py", "line": 1, "title": "fixture", "body": "text"}]}
-        runner.validate_review(value, repository=True)
+        core.validate_review(value, repository=True)
         for name in ("/outside.py", "\\outside.py", "C:\\outside.py", "C:outside.py",
                      "\\\\server\\share\\a.py", "../a.py", "..\\a.py"):
             value["findings"][0]["file"] = name
             with self.subTest(path=name), self.assertRaises(ValueError):
-                runner.validate_review(value, repository=True)
+                core.validate_review(value, repository=True)
 
     def test_truncated_timeout_keeps_status_and_partial_review(self):
         code, meta, directory = self.invoke("timeout_partial", ["--timeout-seconds", "1"])
@@ -473,19 +609,19 @@ class RunnerTests(unittest.TestCase):
             if len(attempts) < 3:
                 raise PermissionError("reader lock")
             return real_replace(source, target)
-        with patch.object(runner.os, "replace", side_effect=locked), patch.object(runner.time, "sleep"):
-            runner.write_json(destination, {"finished": True})
+        with patch.object(core.os, "replace", side_effect=locked), patch.object(core.time, "sleep"):
+            core.write_json(destination, {"finished": True})
         self.assertEqual(len(attempts), 3)
         self.assertEqual(json.loads(destination.read_text()), {"finished": True})
 
     def test_terminal_write_failures_attempt_other_artifacts(self):
-        real_write = runner.write_json
+        real_write = core.write_json
         for target in ("result.json", "status.json"):
             def locked(path, value):
                 if path.name == target and (target != "status.json" or value["status"] in ("complete", "artifact_error")):
                     raise PermissionError("permanent terminal lock")
                 return real_write(path, value)
-            with patch.object(runner, "write_json", side_effect=locked):
+            with patch.object(core, "write_json", side_effect=locked):
                 code, meta, directory = self.invoke(name="locked-" + target)
             self.assertEqual(code, 1)
             self.assertEqual(meta["status"], "artifact_error")
@@ -495,15 +631,62 @@ class RunnerTests(unittest.TestCase):
             self.assertIn("CODEX_DELEGATION_METADATA=", self.stderr)
             if target == "result.json":
                 self.assertEqual(json.loads((directory / "status.json").read_text())["status"], "artifact_error")
+                self.assertFalse((directory / "result.json").exists())
             else:
-                self.assertFalse(json.loads((directory / "result.json").read_text())["complete"])
+                result = json.loads((directory / "result.json").read_text())
+                self.assertEqual((result["status"], result["complete"]), ("artifact_error", False))
+
+    def test_result_is_the_single_authoritative_terminal_record(self):
+        code, meta, directory = self.invoke()
+        result = json.loads((directory / "result.json").read_text(encoding="utf-8"))
+        self.assertEqual((result["status"], result["complete"]), ("complete", True))
+        self.assertEqual(set(result), {"status", "complete", "review"})
+        for mode, status in (("partial", "incomplete"), ("timeout", "timeout")):
+            _, _, directory = self.invoke(mode, ["--timeout-seconds", "1"], name=mode)
+            result = json.loads((directory / "result.json").read_text(encoding="utf-8"))
+            self.assertEqual((result["status"], result["complete"]), (status, False))
+        _, _, directory = self.invoke(extra=["--dry-run"], name="dry")
+        self.assertEqual(json.loads((directory / "result.json").read_text())["status"], "dry_run")
+
+    def test_result_is_written_last_and_never_replaced(self):
+        real_write, order = core.write_json, []
+        def recording(path, value):
+            if path.name in ("metadata.json", "status.json", "result.json") and value.get("status") not in ("preflight", "starting", "running"):
+                order.append((path.name, value["status"]))
+            return real_write(path, value)
+        with patch.object(core, "write_json", side_effect=recording):
+            self.invoke()
+        self.assertEqual(order, [("metadata.json", "complete"), ("status.json", "complete"), ("result.json", "complete")])
+        # A failure before result.json is already in it; the second pass repairs the others and leaves it alone.
+        order.clear()
+        def failing_once(path, value):
+            if path.name == "metadata.json" and not any(name == "metadata.json" for name, _ in order):
+                order.append((path.name, "failed"))
+                raise PermissionError("transient lock")
+            return recording(path, value)
+        with patch.object(core, "write_json", side_effect=failing_once):
+            code, meta, directory = self.invoke(name="second-pass")
+        self.assertEqual(code, 1)
+        self.assertEqual(order, [("metadata.json", "failed"), ("status.json", "artifact_error"), ("result.json", "artifact_error"),
+                                 ("metadata.json", "artifact_error"), ("status.json", "artifact_error")])
+        self.assertFalse(json.loads((directory / "result.json").read_text())["complete"])
+        self.assertEqual(meta["status"], "artifact_error")
+
+    def test_vendored_core_matches_sibling_skills(self):
+        own = (ROOT / "scripts" / "delegator_core.py").read_bytes()
+        siblings = [path for path in ROOT.parent.glob("*/scripts/delegator_core.py") if path.parent.parent != ROOT]
+        if not siblings:
+            self.skipTest("Installed on its own: no sibling copy to compare")
+        for path in siblings:
+            with self.subTest(sibling=path.parent.parent.name):
+                self.assertEqual(path.read_bytes(), own, f"{path} differs; copy one over the other")
 
     def test_total_terminal_storage_failure_emits_fallback(self):
         meta = {"status": "complete", "complete": True, "codex_started": True, "codex_start_attempted": True}
         output = io.StringIO()
-        with patch.object(runner, "write_json", side_effect=OSError("disk full")) as writer, contextlib.redirect_stderr(output):
-            runner.publish_terminal(self.root, meta, {"complete": True})
-        self.assertEqual(writer.call_count, 6)
+        with patch.object(core, "write_json", side_effect=OSError("disk full")) as writer, contextlib.redirect_stderr(output):
+            core.publish_terminal(self.root, meta, {"complete": True}, "TEST_DELEGATION_")
+        self.assertEqual(writer.call_count, 6)  # two passes over three artifacts
         recovered = json.loads(output.getvalue().split("=", 1)[1])
         self.assertEqual(recovered["status"], "artifact_error")
         self.assertTrue(recovered["codex_started"])
@@ -572,7 +755,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_preflight_is_bounded_with_inheriting_grandchild(self):
         began = time.monotonic()
-        with patch.object(runner, "PREFLIGHT_TIMEOUT", 1):
+        with patch.object(core, "PREFLIGHT_TIMEOUT", 1):
             code, meta, _ = self.invoke("preflight_hang")
         self.assertLess(time.monotonic() - began, 15)
         self.assertEqual(code, 1)
@@ -587,26 +770,26 @@ class RunnerTests(unittest.TestCase):
                 "print('started',flush=True); time.sleep(30)")
         began = time.monotonic()
         with self.assertRaises(subprocess.TimeoutExpired):
-            runner.run_capture([sys.executable, "-c", code], timeout=.5)
+            core.run_capture([sys.executable, "-c", code], timeout=.5)
         self.assertLess(time.monotonic() - began, 10)
 
     def test_capture_preserves_bytes_return_code_and_stdin(self):
         echo = "import sys; sys.stdout.buffer.write(b'raw\\x00' + sys.stdin.buffer.read()); sys.exit(3)"
-        result = runner.run_capture([sys.executable, "-c", echo], timeout=10, data=b"\xffinput")
+        result = core.run_capture([sys.executable, "-c", echo], timeout=10, data=b"\xffinput")
         self.assertEqual(result.returncode, 3)
         self.assertEqual(result.stdout, b"raw\x00\xffinput")
-        self.assertEqual(runner.run_capture([sys.executable, "-c", echo], timeout=10).stdout, b"raw\x00")
+        self.assertEqual(core.run_capture([sys.executable, "-c", echo], timeout=10).stdout, b"raw\x00")
 
     def test_resolver_ignores_implicit_cwd_and_relative_path_entries(self):
         original = Path.cwd()
-        actual = runner.resolve_on_path("git")
+        actual = core.resolve_on_path("git")
         fake = self.root / ("git.exe" if os.name == "nt" else "git")
         fake.write_bytes(b"not the Git executable")
         fake.chmod(0o755)
         try:
             os.chdir(self.root)
             with patch.dict(os.environ, {"PATH": "." + os.pathsep + str(Path(actual).parent)}):
-                self.assertEqual(runner.resolve_on_path("git"), actual)
+                self.assertEqual(core.resolve_on_path("git"), actual)
         finally:
             os.chdir(original)
 
@@ -639,17 +822,17 @@ class RunnerTests(unittest.TestCase):
     def test_taskkill_failure_does_not_claim_descendants_are_dead(self):
         child = Mock(pid=12345)
         child.poll.side_effect = [None, 0]
-        with patch.object(runner.subprocess, "run", return_value=Mock(returncode=128, stderr=b"")):
-            with self.assertRaises(runner.ProcessCleanupError):
-                runner.stop_child(child)
+        with patch.object(core.subprocess, "run", return_value=Mock(returncode=128, stderr=b"")):
+            with self.assertRaises(core.ProcessCleanupError):
+                core.stop_child(child)
         child.kill.assert_not_called()
         child.wait.assert_called_once()
 
     def test_repeated_signals_are_ignored_during_cleanup_then_restored(self):
         if hasattr(signal, "SIGHUP"):
-            self.assertIn(signal.SIGHUP, runner.TERMINATION_SIGNALS)
-        before = {number: signal.getsignal(number) for number in runner.TERMINATION_SIGNALS}
-        with runner.cleanup_signals():
+            self.assertIn(signal.SIGHUP, core.TERMINATION_SIGNALS)
+        before = {number: signal.getsignal(number) for number in core.TERMINATION_SIGNALS}
+        with core.cleanup_signals():
             for number in before:
                 self.assertEqual(signal.getsignal(number), signal.SIG_IGN)
                 signal.raise_signal(number)
@@ -657,14 +840,14 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(signal.getsignal(number), previous)
 
     def test_cleanup_and_publication_shield_repeated_signals(self):
-        original, seen = runner.publish_terminal, []
+        original, seen = core.publish_terminal, []
         def guarded(*args):
-            seen.append({number: signal.getsignal(number) for number in runner.TERMINATION_SIGNALS})
+            seen.append({number: signal.getsignal(number) for number in core.TERMINATION_SIGNALS})
             return original(*args)
-        with patch.object(runner, "publish_terminal", side_effect=guarded):
+        with patch.object(core, "publish_terminal", side_effect=guarded):
             code, _, _ = self.invoke()
         self.assertEqual(code, 0)
-        self.assertEqual(seen, [dict.fromkeys(runner.TERMINATION_SIGNALS, signal.SIG_IGN)])
+        self.assertEqual(seen, [dict.fromkeys(core.TERMINATION_SIGNALS, signal.SIG_IGN)])
 
     def test_interrupt_publishes_terminal_interrupted_status(self):
         repo, _ = self.repository()
@@ -691,25 +874,66 @@ class RunnerTests(unittest.TestCase):
         # A closing terminal or lost host session: Codex is in its own session and never sees it.
         self.signal_wrapper_process(signal.SIGHUP)
 
-    def signal_wrapper_process(self, number):
+    @unittest.skipIf(os.name == "nt", "POSIX signal delivery to a separate wrapper process")
+    def test_hangup_the_launcher_ignored_does_not_end_the_run(self):
+        # nohup, or any launcher that ignores SIGHUP on purpose: the review outlives the terminal.
+        release = self.root / "release"
+        wrapper, directory = self.start_wrapper_process("held", ignore="HUP", env={"DELEGATOR_TEST_RELEASE": str(release)})
+        try:
+            for _ in range(3):
+                wrapper.send_signal(signal.SIGHUP)
+                time.sleep(0.02)
+            time.sleep(0.3)
+            self.assertIsNone(wrapper.poll())
+            self.assertEqual(self.status(directory), "running")
+            release.write_text("", encoding="utf-8")
+            out, err = wrapper.communicate(timeout=60)
+        finally:
+            if wrapper.poll() is None:
+                wrapper.kill()
+                wrapper.wait()
+        self.assertEqual(wrapper.returncode, 0, err)
+        self.assertEqual(json.loads(out)["status"], "complete")
+        result = json.loads((directory / "result.json").read_text(encoding="utf-8"))
+        self.assertEqual((result["status"], result["complete"]), ("complete", True))
+
+    @unittest.skipIf(os.name == "nt", "POSIX signal delivery to a separate wrapper process")
+    def test_other_signals_still_interrupt_a_run_that_ignores_hangup(self):
+        self.signal_wrapper_process(signal.SIGTERM, ignore="HUP")
+
+    def start_wrapper_process(self, mode, ignore=None, env=None):
         shims = self.root / "bin"
         shims.mkdir()
         codex = shims / "codex"
         codex.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(FAKE))} "$@"\n', encoding="utf-8")
         codex.chmod(0o755)
         directory = self.root / "signalled"
-        env = {**os.environ, "PATH": str(shims) + os.pathsep + os.environ.get("PATH", ""), "DELEGATOR_TEST_MODE": "timeout"}
-        wrapper = REAL_POPEN([sys.executable, str(ROOT / "scripts" / "invoke-codex.py"), "--prompt", "Review the plan.",
-                              "--run-directory", str(directory), "--timeout-seconds", "120"],
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+        env = {**os.environ, "PATH": str(shims) + os.pathsep + os.environ.get("PATH", ""),
+               "DELEGATOR_TEST_MODE": mode, **(env or {})}
+        command = [sys.executable, str(ROOT / "scripts" / "invoke-codex.py"), "--prompt", "Review the plan.",
+                   "--run-directory", str(directory), "--timeout-seconds", "120"]
+        if ignore:
+            # What nohup does: the disposition is set before the wrapper starts and survives exec.
+            command = ["/bin/sh", "-c", f"trap '' {ignore}; exec \"$@\"", "sh", *command]
+        wrapper = REAL_POPEN(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+        deadline = time.monotonic() + 30
         try:
-            deadline = time.monotonic() + 30
             while self.status(directory) != "running":
                 if wrapper.poll() is not None:
                     self.fail("Wrapper exited before running: " + wrapper.communicate()[1].decode("utf-8", "replace"))
                 if time.monotonic() > deadline:
                     self.fail("Wrapper did not reach the running state")
                 time.sleep(0.05)
+        except BaseException:
+            if wrapper.poll() is None:
+                wrapper.kill()
+                wrapper.wait()
+            raise
+        return wrapper, directory
+
+    def signal_wrapper_process(self, number, ignore=None):
+        wrapper, directory = self.start_wrapper_process("timeout", ignore=ignore)
+        try:
             for _ in range(3):
                 wrapper.send_signal(number)
                 time.sleep(0.02)
@@ -732,10 +956,10 @@ class RunnerTests(unittest.TestCase):
     def test_code_grounded_reads_exact_commit_without_diff(self):
         repo, base = self.repository()
         (repo / "a.txt").write_text("after\n", encoding="utf-8")
-        runner.git(repo, "commit", "-am", "later")
+        core.git(repo, "commit", "-am", "later")
         (repo / "a.txt").write_text("dirty checkout\n", encoding="utf-8")
         (repo / "untracked.txt").write_text("not evidence\n", encoding="utf-8")
-        before = runner.git(repo, "status", "--porcelain")
+        before = core.git(repo, "status", "--porcelain")
         copy = self.root / "prompt-copy.txt"
         code, meta, directory = self.invoke("read_snapshot", ["--repo", str(repo), "--head", base],
                                             env={"DELEGATOR_TEST_PROMPT_COPY": str(copy)})
@@ -757,9 +981,9 @@ class RunnerTests(unittest.TestCase):
                      'approval_policy="never"', 'web_search="disabled"', "project_doc_max_bytes=0",
                      "features.hooks=false", "features.plugins=false", "features.multi_agent=false"):
             self.assertIn(flag, command)
-        self.assertEqual(before, runner.git(repo, "status", "--porcelain"))
+        self.assertEqual(before, core.git(repo, "status", "--porcelain"))
         self.assertFalse(Path(meta["snapshot"]).exists())
-        self.assertEqual(runner.git(repo, "worktree", "list", "--porcelain").count(b"worktree "), 1)
+        self.assertEqual(core.git(repo, "worktree", "list", "--porcelain").count(b"worktree "), 1)
 
     def test_code_grounded_mode_selection_and_document_findings(self):
         repo, head = self.repository()
@@ -788,11 +1012,11 @@ class RunnerTests(unittest.TestCase):
     def test_code_grounded_unlocated_findings(self):
         value = {"complete": True, "summary": "", "limitations": [], "findings": [
             {"priority": "P2", "file": "", "line": 0, "title": "document", "body": "text"}]}
-        runner.validate_review(value, repository=True)
+        core.validate_review(value, repository=True)
         for name, line in (("", 1), ("a.txt", 0), ("/outside.py", 1), ("../a.py", 1)):
             value["findings"][0].update(file=name, line=line)
             with self.subTest(file=name, line=line), self.assertRaises(ValueError):
-                runner.validate_review(value, repository=True)
+                core.validate_review(value, repository=True)
 
 
 if __name__ == "__main__":
