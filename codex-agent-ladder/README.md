@@ -11,9 +11,9 @@ A Codex skill that routes substantial implementation, debugging, codebase resear
 | `ladder_deep_worker` | Difficult debugging, design, and migrations. |
 | `ladder_verifier` | Separate read-only review of an integrated result. |
 
-For everyday coding and PR review, consider `gpt-6.2-sol`. For difficult cross-service debugging or design decisions, consider `gpt-6.2-astra`. With a 6.2 parent, its model and effort are the starting point for a child. Adjust either when the assignment warrants it and the host supports the choice. All four roles ship with model and effort unset. You can pin either setting in a role and let the ladder choose the other per task. [Role selection](SKILL.md#spawn-a-role). [GPT-6.2 release guidance](https://learn.chatgpt.com/docs/whats-new/gpt-62-astra-sol)
+All four roles ship with model and effort unset. You can pin either setting and let the ladder choose the other per task. [Role selection](SKILL.md#spawn-a-role)
 
-Consider `gpt-6.1-terra` for bounded visual reasoning, supported computer use, clear writing, and scoped code fixes, starting at medium effort when appropriate. Choose only model/effort combinations exposed by the host. See [OpenAI's model selection guidance](https://learn.chatgpt.com/docs/model-selection).
+For example, a `gpt-6.3-astra` parent might handle a difficult diagnosis across services while `gpt-6.2-sol` fixes a routine test, `gpt-6.1-terra` checks a screenshot, or `gpt-6-luna` extracts specific log entries. The ladder checks which models and effort levels the host supports. [Model selection](https://learn.chatgpt.com/docs/model-selection)
 
 ## Install
 

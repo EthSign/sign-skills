@@ -115,7 +115,7 @@ class Layout:
             if "model" in profile and (not isinstance(profile["model"], str) or not profile["model"].strip()):
                 raise ValueError(f"Invalid model in {name}")
             if "model_reasoning_effort" in profile and profile["model_reasoning_effort"] not in (
-                "low", "medium", "high", "xhigh", "max", "ultra",
+                "low", "medium", "high", "xhigh", "max", "ultra", "persistent",
             ):
                 raise ValueError(f"Invalid reasoning effort in {name}")
             if "sandbox_mode" in profile or "approval_policy" in profile:

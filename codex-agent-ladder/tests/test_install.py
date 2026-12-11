@@ -256,6 +256,18 @@ class InstallationTests(unittest.TestCase):
         self.assertEqual(self.worker().read_bytes(), original)
         self.assertEqual((self.layout.skill / "assets/subagents" / path.name).read_bytes(), original)
 
+    def test_explicit_astra_persistent_pin_survives_stock_upgrade(self):
+        path = self.source / "assets/subagents/ladder-worker.toml"
+        role = path.read_text()
+        pins = 'model = "gpt-6.3-astra"\nmodel_reasoning_effort = "persistent"\n'
+        path.write_text(pins + role)
+        self.assertEqual(self.run_install(), 0)
+        self.assertEqual(self.run_install(verify=True), 0)
+        path.write_text(role)
+        self.assertEqual(self.run_install(), 1)
+        self.assertEqual(self.worker().read_text(), pins + role)
+        self.assertEqual((self.layout.skill / "assets/subagents" / path.name).read_text(), pins + role)
+
     def test_invalid_optional_pins_rejected_before_writes(self):
         path = self.source / "assets/subagents/ladder-worker.toml"
         role = path.read_text()

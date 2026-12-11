@@ -48,7 +48,7 @@ Use `--force` only when the user authorizes replacing the named conflicting file
 
 ## Customize
 
-All four roles ship with model and reasoning effort unset. To pin either setting, add a top-level `model` or `model_reasoning_effort` field to the role’s TOML file. For example, adding only `model_reasoning_effort = "high"` to `ladder-verifier.toml` leaves model selection open. Choose values supported by your host. You can edit a native profile directly or customize a bundled profile before installing it.
+All four roles ship with model and reasoning effort unset. To pin either setting, add a top-level `model` or `model_reasoning_effort` field to the role’s TOML file. For example, adding only `model_reasoning_effort = "high"` to `ladder-verifier.toml` leaves model selection open. Check that your client offers the chosen effort for the selected model before pinning it. The installer accepts `persistent` for clients that support it. Static verification checks the files only. You can edit a native profile directly or customize a bundled profile before installing it.
 
 On upgrade, the installer unpins profiles it can identify as exact copies from a release that shipped stock pins. If the manifest cannot establish which installer created a pinned profile, the upgrade preserves it for review. The installer preserves locally edited files and reports them for review. If a package update removes or changes an explicitly chosen pin from a customized bundle, the installer preserves the installed role file and reports the conflict. This includes pins that match former stock values. Use `--verify` to see which files differ from the package.
 
