@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.1 — 2026-12-15
+
+No change in behaviour. The vendored `scripts/delegator_core.py` moves to core 1.1.0 so that it stays byte-identical with the copy in `gemini-delegator` 1.2.0, and `core_version` in the metadata reads `1.1.0`.
+
+- The core gained two things an adapter has to opt into, and this adapter opts into neither: a caller-supplied answer schema for standalone runs (`--answer-schema`, which this runner still rejects as an unknown argument), and one restart of a start that provably never reached the model. Flags, prompts, the review schema, artifacts, and exit codes are unchanged, and a failed run is still exactly one attempt.
+- 68 offline tests (67 run on macOS; one is Windows-only) pass on macOS with Python 3.9 and 3.11. One is new and checks that both core options stay off here. No real Codex run was made for this version.
+
 ## 1.2.0 — 2026-12-03
 
 A restructuring with `gemini-delegator`: the two runners now share one core, snapshots no longer touch the source repository, and `result.json` alone tells a caller whether a review completed. Flags, stderr markers, and artifact names are unchanged.

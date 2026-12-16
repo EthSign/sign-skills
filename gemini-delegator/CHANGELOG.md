@@ -1,5 +1,47 @@
 # Changelog
 
+## 1.2.0 — 2026-12-15
+
+A standalone run can return its answer in fields the caller names, `agy`'s own error reaches the stdout summary, and a start that provably never reached the model is restarted once. Reviews with a repository are unchanged, and so is everything that keeps a run read-only.
+
+### Added
+
+- `--answer-schema FILE` for standalone runs (`--prompt-file` or `--prompt`, no `--repo`). The file is a JSON Schema of `"type": "object"` with named `properties`, at most 64 KiB. `agy` is given that schema in place of the review schema, and the prompt uses a neutral frame: the same boundaries, no review vocabulary, then the task as written. The answer is the caller's object, in `result.json` under `review`. The schema's path and SHA-256 are recorded as `answer_schema`.
+- The wrapper checks the answer against the caller's schema before calling the run complete: `type`, `enum`, `required`, `properties`, `additionalProperties: false`, `items`, `minItems`, and `maxItems`, at every depth. Other keywords are left to `agy`. An answer that does not fit ends `incomplete`, with the first misfit named in `review_parse_error` and the object as reported kept in `last-message.json`. A caller's object carries no `complete` flag: fitting the schema is the completion.
+- `--answer-schema` is refused before preflight with `--repo` in any mode, and for a file that is unreadable, not JSON, not an object schema with named properties, or over the size limit. No model call is made.
+- `start_attempts`, `first_attempt_error`, `first_attempt_exit_code`, and `failed_before_turn` in the metadata; the first two are also in the stdout summary.
+
+### Changed
+
+- The stdout summary's `error` now carries what `agy` itself reported, prefixed `agy: `: the `error` of a failed result event, or, when `agy` stopped without a result event, the last `error:` line on its stderr. In 1.1.0 the summary read `error: null` for every failure inside `agy`, and the reason was only in `metadata.json` (`event_errors`) and `stderr.log`. A failure `agy` did not describe still has no invented reason.
+- One restart of a failed start. When the stream proves `agy` stopped before any turn (a single result event with status `ERROR`, `num_turns` 0, every usage count 0, no conversation ID, no `init` or step event), the wrapper starts it once more with the same command. The first attempt's output is kept as `first-attempt-stream.jsonl` and `first-attempt-stderr.log`. A second failure is reported as it is. Nothing else is ever restarted: a turn, a token, a saved conversation, a missing result event, or a timeout each end the run after one attempt, as before.
+- `SKILL.md` and `README.md` say that a standalone run sends the whole prompt file, pasted text included, to Google under the user's Antigravity account. Step 3 of the workflow told the caller not to paste; that now applies to the repository modes, where the wrapper supplies the evidence, and plan mode says the opposite, because Gemini sees nothing but the prompt.
+- The shared core is 1.1.0 (`core_version`). The schema loading, the answer check, the neutral frame, and the restart loop live there behind two provider switches, `answer_schema` and `unstarted`, both off by default. `codex-delegator` 1.2.1 vendors the same file and turns neither on.
+
+### Why
+
+- A caller that needed fixed fields, such as a panel asking Gemini to read a pasted text as one reader, got the wrapper's review object back: its answers as prose in `summary`, its points a second time in `findings` with invented priorities, and its booleans only as sentences. It then had to pick the fields out by hand.
+- On `agy 1.5.31` one run in thirteen failed after 65 seconds with `invalid model selection ... is not recognized as a known model`, for a model ID that `agy models` had listed a second earlier and that worked before and after. It used no tokens and saved no conversation, and the rule against retrying after `agy_start_attempted=true` turned it into a question for the user.
+
+### Unchanged
+
+- Every existing flag, both stderr markers, every artifact name, and the exit codes. A run without `--answer-schema` sends the same schema and the same prompt as 1.1.0.
+- The read-only controls: the per-run reviewer agent granted `read_file` and `finish`, the session-only deny rules, the home-directory read rule, the agent and settings preflight, model resolution without substitution, single Gemini models only, and stream validation of the agent, model, and tools. An answer-schema run goes through all of them.
+
+### Validation
+
+- 89 offline tests (88 run on macOS; one is Windows-only) pass on macOS with Python 3.9 and 3.11. Eight are new: the caller's object and the unchanged restrictions, answers that do not fit, refusals before any call, the answer check's keywords, the start-up error in the summary with exactly one restart, a restart that succeeds, the failures that must not be restarted, and what reaches the summary's `error`.
+- Eighteen deliberate breakages each fail a test, and the seventeen that change behaviour each fail one besides the core-copy comparison: removing the restart cap, never restarting, ignoring tokens, a saved conversation, a turn or a begun session when deciding to restart, dropping `agy`'s error from the summary, taking the last stderr line instead of the last error line, not validating the answer, allowing the schema with a repository, keeping the review frame, sending the review schema, not checking the schema's shape or size, accepting `true` where an enum lists `1`, overwriting the first attempt's output, completing a review that says it is not complete, and letting the two core copies differ.
+- Two real runs against `agy 1.5.31` on macOS with a made-up 341-word text, started together: a reader's answers in an eight-field schema on `gemini-4-neon-high` (64 s) and a language marker's in a two-field schema on `gemini-4-carbon-high` (162 s). Both completed on the first start, both objects fit their schemas with their booleans as booleans, and both conversations were deleted. Neither schema sets `additionalProperties`, and both use `description`, `enum`, and `maxItems`.
+- Also against `agy 1.5.31`: a run cut off by `--timeout-seconds 8` ended `timeout` with `error` reading `agy: print timeout after 8s with the turn still in progress; the response is partial`, and `--answer-schema` with `--repo` was refused with no model call.
+- Not run: the restart against the real CLI, since the start-up failure could not be reproduced on demand (the fixture replays the event `agy` wrote when it happened); a real answer that does not fit its schema; schemas using `$ref`, `anyOf`, or other keywords the wrapper does not check; Windows and Linux.
+
+### Known and left for later
+
+- `agy 1.5.31` warns on every run that the `unsandboxed(*)` deny rule is invalid and ignored, and names the user's saved settings file, though the rule comes from this wrapper's session settings and that file is not touched. The other deny rules still apply.
+- Asked to list its tools on `agy 1.5.31`, the reviewer agent named four beyond `read_file` and `finish` (`call_mcp_tool`, `list_resources`, `read_resource`, `manage_task`). That is one low-effort model's own report, not a check of the CLI. `mcp(*)` is still denied and any such step still fails the stream check, but the README's table of observed behaviour describes `agy 1.5.24` and needs running again.
+- A standalone run has no use for `read_file`; granting `finish` alone there would be tighter.
+
 ## 1.1.0 — 2026-12-03
 
 A restructuring with `codex-delegator`: the two runners now share one core, snapshots no longer touch the source repository, and `result.json` alone tells a caller whether a review completed. Flags, stderr markers, and artifact names are unchanged, and so is everything that keeps the review read-only.

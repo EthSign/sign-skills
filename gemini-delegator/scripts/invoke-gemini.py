@@ -13,7 +13,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import delegator_core as core  # noqa: E402
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 DEFAULT_MODEL = "gemini-4-neon"
 DEFAULT_EFFORT = "high"
 # The wrapper's own process guard fires this long after the CLI's --print-timeout should have.
@@ -93,8 +93,9 @@ def read_events(path, agent_name, model_resolved):
     """Summarize agy's stream-json output: init, step_update, and one terminal result event."""
     usage, tools, failed_tools, steps = [], {}, {}, {}
     completed, final, denied = False, None, []
-    agent = model = None
-    errors = []
+    agent = model = reported = None
+    errors, results = [], []
+    began = False  # An init or step event: the CLI got as far as a session.
     with path.open("rb") as stream:
         for number, line in enumerate(stream, 1):
             if not line.strip():
@@ -112,6 +113,8 @@ def read_events(path, agent_name, model_resolved):
             if kind in ("init", "step_update", "result") and not isinstance(body, dict):
                 errors.append({"line": number, "parse_error": f"Malformed {kind} event"})
                 continue
+            if kind in ("init", "step_update"):
+                began = True
             if kind == "init":
                 agent, model = body.get("agent"), body.get("model")
             if kind == "step_update" and body.get("step_type") == "tool":
@@ -124,8 +127,11 @@ def read_events(path, agent_name, model_resolved):
                     name, body.get("state"), body.get("tool_info"))
             if kind == "result":
                 completed = body.get("status") == "SUCCESS"
+                results.append(body)
                 if not completed:
                     errors.append({"result_status": body.get("status"), "error": body.get("error")})
+                    if isinstance(body.get("error"), str) and body["error"].strip():
+                        reported = body["error"].strip()
                 usage.append(body.get("usage", {}))
                 final = body.get("structured_output")
                 if isinstance(body.get("denied_actions"), list):
@@ -150,10 +156,30 @@ def read_events(path, agent_name, model_resolved):
             tools[name] = tools.get(name, 0) + 1
     valid_usage = any(isinstance(u, dict) and type(u.get("output_tokens")) is int
                       and u["output_tokens"] > 0 for u in usage)
-    return {"turn_completed": completed, "usage": usage,
-            "agent_reported": agent, "model_reported": model, "item_counts": tools,
-            "failed_tool_counts": failed_tools, "denied_actions": denied, "event_errors": errors,
-            "positive_output_usage": valid_usage}, final
+    summary = {"turn_completed": completed, "usage": usage,
+               "agent_reported": agent, "model_reported": model, "item_counts": tools,
+               "failed_tool_counts": failed_tools, "denied_actions": denied, "event_errors": errors,
+               "positive_output_usage": valid_usage, "failed_before_turn": failed_before_turn(began, results)}
+    if reported:
+        # What the CLI itself said went wrong, for the stdout summary: otherwise it reads `error: null`.
+        summary["error"] = "agy: " + reported[:1000]
+    return summary, final
+
+
+def failed_before_turn(began, results):
+    """True only when the stream proves agy stopped before any turn: nothing reached the model.
+
+    That takes one error result and nothing else: no session, no turn, no conversation, and a usage
+    record in which every count is zero. Anything less certain is not a start-up failure.
+    """
+    if began or len(results) != 1:
+        return False
+    body = results[0]
+    usage = body.get("usage")
+    return (body.get("status") == "ERROR" and type(body.get("num_turns")) is int and body["num_turns"] == 0
+            and not body.get("conversation_id") and body.get("structured_output") is None
+            and isinstance(usage, dict) and bool(usage)
+            and all(type(count) is int and count == 0 for count in usage.values()))
 
 
 def stream_conversations(path):
@@ -186,12 +212,15 @@ class Gemini(core.Provider):
     label = "Gemini"
     description = __doc__
     cost_note = "The agy stream reports token usage, not dollar cost; no price is estimated."
-    summary_keys = ("status", "complete", "run_directory", "mode", "model_requested", "effort", "model_resolved",
-                    "duration_seconds", "agy_start_attempted", "agy_started", "usage", "item_counts", "failed_tool_counts",
+    summary_keys = ("status", "complete", "run_directory", "mode", "answer_schema", "model_requested", "effort",
+                    "model_resolved", "duration_seconds", "agy_start_attempted", "agy_started", "start_attempts",
+                    "first_attempt_error", "usage", "item_counts", "failed_tool_counts",
                     "cleanup_complete", "conversation_cleanup", "error", "artifact_errors", "status_before_artifact_error",
                     "review_parse_error")
     # The reviewer has no shell, so a Git directory in the snapshot would be of no use to it.
     snapshot_git = False
+    # A caller may ask one bounded question over supplied text and name the fields of the answer.
+    answer_schema = True
 
     def add_arguments(self, parser):
         parser.add_argument("--model", help=f"Gemini model family (default {DEFAULT_MODEL}) or an exact ID from `agy models`")
@@ -298,10 +327,23 @@ class Gemini(core.Provider):
 
     def outcome(self, state):
         events, final = read_events(state.run_dir / "stream.jsonl", state.agent_name, state.meta["model_resolved"])
+        state.starts = getattr(state, "starts", 0) + 1
+        events["start_attempts"] = state.starts
+        if "error" not in events and state.meta.get("exit_code") and not events["usage"]:
+            # agy stopped without a result event: the last error line on its stderr is the only reason there is.
+            lines = (state.run_dir / "stderr.log").read_text(encoding="utf-8", errors="replace").splitlines()
+            said = [line.strip() for line in lines if line.strip().lower().startswith("error:")]
+            if said:
+                events["error"] = "agy: " + said[-1][len("error:"):].strip()[:1000]
         if final is not None:
             # The model's structured answer exactly as the CLI reported it, valid or not.
             core.write_json(state.run_dir / "last-message.json", final)
         return events, final, None
+
+    def unstarted(self, state, events):
+        # agy can fail while it starts, before a session exists: on agy 1.5.31 a model ID that had just
+        # been listed was once refused as unknown after a minute, with no turn, tokens or conversation.
+        return events.get("error", "agy: start-up failed") if events["failed_before_turn"] else None
 
     def finish(self, state, child):
         # agy saves every conversation, including the reviewed source it read. The run directory is the
