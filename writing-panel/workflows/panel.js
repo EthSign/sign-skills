@@ -326,7 +326,8 @@ if (A.mode === 'edit') {
 if (A.mode !== 'review') throw new Error('args.mode must be "review", "mark", "edit" or "compare"')
 if (!A.text_path) throw new Error('args.text_path is required')
 const seats = list(A.seats)
-if (!seats.length) throw new Error('args.seats is empty: nothing would read the text')
+// Every seat may sit on another model, which the session runs through a delegator; the rule checker still runs here.
+if (!seats.length) log('No seat runs on a Claude model: only the rule checker runs in this workflow.')
 if (seats.length > 4) log(`Running ${seats.length} Claude readers; the panel is designed for three or four readers in all.`)
 
 const jobs = seats.map((seat) => () =>

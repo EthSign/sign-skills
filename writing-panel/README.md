@@ -91,9 +91,11 @@ nothing about any one document.
 - Claude Code with the Workflow tool. Without it the skill falls back to plain
   subagents with the same prompts.
 - Python 3.9 or later, standard library only.
-- Optional: [`gemini-delegator`](../gemini-delegator/) or
-  [`codex-delegator`](../codex-delegator/) for a seat on another model. Text
-  given to such a seat is sent to that provider.
+- Optional: [`gemini-delegator`](../gemini-delegator/) 1.2.0 or later for a
+  seat or a marker on a Gemini model; it needs that version's
+  `--answer-schema` so the answer comes back in the panel's fields.
+  [`codex-delegator`](../codex-delegator/) has no such option yet. Text given
+  to such a seat is sent to that provider, and the skill asks first.
 
 ## Install
 
@@ -107,9 +109,11 @@ a document, or type `/writing-panel`.
 python3 -m unittest discover -s tests
 ```
 
-The tests cover the script. The workflow in
-[`workflows/panel.js`](workflows/panel.js) has been run against stand-in agents
-only; see the changelog for what has and has not been verified.
+The tests cover the script, and check (where `node` is installed) that the
+answer schemas handed to a delegator match the workflow's. The workflow in
+[`workflows/panel.js`](workflows/panel.js) has run one real review; its other
+modes have run against stand-in agents only. See the changelog for what has and
+has not been verified.
 
 ## Limits
 

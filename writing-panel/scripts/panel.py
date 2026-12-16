@@ -272,6 +272,20 @@ Do not give a score, a grade or a rating. Do not rewrite passages. Fewer honest 
 {text}"""
 
 
+def delegator_note(member: dict, kind: str, prompt: Path, run_dir: Path) -> None:
+    """For a seat or marker on another model: write its answer schema and print the delegator call."""
+    if member["model"] not in OTHER_MODELS:
+        return
+    schemas = json.loads((Path(__file__).resolve().parent.parent / "assets" / "answer-schemas.json").read_text(encoding="utf-8"))
+    schema = run_dir / f"{kind}-schema.json"
+    schema.write_text(json.dumps(schemas[kind], indent=1) + "\n", encoding="utf-8")
+    flags = (f"--model {member['variant']} " if member.get("variant") else "") + f"--effort {member['effort']}"
+    note = (f"delegator: {member['model']}-delegator, standalone (no repository), one call, started in the background:\n"
+            f"  --prompt-file {prompt.resolve()} --answer-schema {schema.resolve()} {flags} --run-directory NEW_EMPTY_DIR_OUTSIDE_THE_REPOSITORY\n"
+            f"then: panel.py answer --run-dir {run_dir} --kind {kind} --name {member['name']} --result NEW_EMPTY_DIR/result.json")
+    print(note, file=sys.stderr)
+
+
 def cmd_reader_prompt(args: argparse.Namespace) -> None:
     config = load_config(Path(args.panel))
     run_dir = Path(args.run_dir)
@@ -285,9 +299,38 @@ def cmd_reader_prompt(args: argparse.Namespace) -> None:
     out = run_dir / f"reader-prompt-{seat['name']}.md"
     out.write_text(prompt, encoding="utf-8")
     print(out)
-    if seat["model"] in OTHER_MODELS:
-        flags = (f"--model {seat['variant']} " if seat.get("variant") else "") + f"--effort {seat['effort']}"
-        print(f"delegator: {seat['model']}-delegator, plan mode, --prompt-file {out} {flags}", file=sys.stderr)
+    delegator_note(seat, "reader", out, run_dir)
+
+
+def cmd_answer(args: argparse.Namespace) -> None:
+    """Copy a delegator's finished answer into the run: a reader into results.json, a marker into marks.json."""
+    result_path = Path(args.result)
+    try:
+        result = json.loads(result_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        fail(f"cannot read {result_path}: {exc}")
+    if result.get("status") != "complete" or result.get("complete") is not True or not isinstance(result.get("review"), dict):
+        fail(f"{result_path} is not a complete answer (status {result.get('status')!r}); "
+             "report the seat as unanswered and do not substitute another model")
+    model = args.model
+    if not model:
+        try:
+            model = json.loads((result_path.parent / "metadata.json").read_text(encoding="utf-8")).get("model_resolved")
+        except (OSError, ValueError):
+            model = None
+    if not model:
+        fail("the model that answered is not in metadata.json next to the result; pass --model")
+    run_dir = Path(args.run_dir)
+    target, key, label = (run_dir / "results.json", "readers", "seat") if args.kind == "reader" else (run_dir / "marks.json", "markers", "name")
+    try:
+        data = json.loads(target.read_text(encoding="utf-8")) if target.exists() else {}
+    except ValueError as exc:
+        fail(f"cannot read {target}: {exc}")
+    entries = [e for e in data.get(key, []) if e.get(label) != args.name]
+    entries.append({label: args.name, "model": model, "result": result["review"]})
+    data[key] = entries
+    target.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    print(f"{args.kind} {args.name} ({model}) added to {target}; {len(entries)} {key} in all")
 
 
 # ------------------------------------------------------------------ quotes
@@ -609,9 +652,7 @@ def cmd_marker_prompt(args: argparse.Namespace) -> None:
     out = run_dir / f"marker-prompt-{marker['name']}.md"
     out.write_text(MARK_PROMPT.format(seat=seat_block(seat), text=frozen(run_dir)), encoding="utf-8")
     print(out)
-    if marker["model"] in OTHER_MODELS:
-        flags = (f"--model {marker['variant']} " if marker.get("variant") else "") + f"--effort {marker['effort']}"
-        print(f"delegator: {marker['model']}-delegator, plan mode, --prompt-file {out} {flags}", file=sys.stderr)
+    delegator_note(marker, "mark", out, run_dir)
 
 
 def cmd_marks(args: argparse.Namespace) -> None:
@@ -847,6 +888,14 @@ def main() -> None:
     p.add_argument("--run-dir", required=True)
     p.add_argument("--seat", required=True)
     p.set_defaults(func=cmd_reader_prompt)
+
+    p = sub.add_parser("answer", help="copy a delegator's finished answer into results.json or marks.json")
+    p.add_argument("--run-dir", required=True)
+    p.add_argument("--kind", required=True, choices=("reader", "mark"))
+    p.add_argument("--name", required=True, help="the seat's or the marker's name")
+    p.add_argument("--result", required=True, help="the delegator run's result.json")
+    p.add_argument("--model", help="the model that answered, if metadata.json is not beside the result")
+    p.set_defaults(func=cmd_answer)
 
     p = sub.add_parser("quotes", help="check every quote in results.json against the frozen text")
     p.add_argument("--run-dir", required=True)

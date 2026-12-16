@@ -57,7 +57,7 @@ If the user names no panel file, look for a `panel.md` near the document. If the
 
 If the user asks for a polish and the panel file does not say the content is settled, say so and ask whether they want a Review first or want to call the content settled. If they ask for "a full pass", that is Review now and Polish later, never both in one run.
 
-`scripts/panel.py` and `workflows/panel.js` are in this skill's folder. Resolve their paths from where this skill was loaded. For every workflow call, get the arguments from `panel.py args --panel PANEL.md --run-dir RUN_DIR --mode MODE` and pass what it prints as the Workflow tool's `args`, with `scriptPath: SKILL_DIR/workflows/panel.js`. Its notes on stderr list what runs on another model and has to go through a delegator. Invoking this skill is the user's request for these workflows. If the Workflow tool is not available, start one subagent per agent with the prompts built in `workflows/panel.js`, all in one message.
+`scripts/panel.py` and `workflows/panel.js` are in this skill's folder. Resolve their paths from where this skill was loaded. For every workflow call, get the arguments from `panel.py args --panel PANEL.md --run-dir RUN_DIR --mode MODE` and pass what it prints as the Workflow tool's `args`. The Workflow tool reads a script only from inside the project, so copy `SKILL_DIR/workflows/panel.js` to `RUN_DIR/panel-workflow.js` once per run and pass that copy as `scriptPath`. Its notes on stderr list what runs on another model and has to go through a delegator. Invoking this skill is the user's request for these workflows. If the Workflow tool is not available, start one subagent per agent with the prompts built in `workflows/panel.js`, all in one message.
 
 ## Setup
 
@@ -81,7 +81,13 @@ The hard part is the main reader. One named kind of person, what they already be
    ```sh
    python3 SKILL_DIR/scripts/panel.py reader-prompt --panel PANEL.md --run-dir RUN_DIR --seat NAME
    ```
-   Pass the file it prints to the delegator as its prompt file, in the delegator's plan mode (no repository), with the seat's `variant` as `--model` when it has one (for example `gemini-4-carbon`) and the seat's `effort` as `--effort`. Two Gemini seats are two separate delegator calls; start them together. Follow the delegator's own rules, including telling the user what will be sent and to which service. Put the answer into `results.json` as one more entry under `readers`, with `"model"` set to the model that answered and the same fields as the other readers. If the delegator is not installed or fails, say so in the report and do not substitute a Claude reader silently: the second model is there because it disagrees with the first.
+   It also writes `RUN_DIR/reader-schema.json`, the readers' answer fields, and prints on stderr the delegator call to make and the `panel.py answer` call that follows it. Make the call as a standalone run of the delegator (no repository), with the prompt file, `--answer-schema` (gemini-delegator 1.2.0 or later), the seat's `variant` as `--model`, its `effort` as `--effort`, and a new empty run directory outside the repository. Start it in the background: a Gemini reader at `high` effort can take several minutes. Two Gemini seats are two separate calls; start them together. Follow the delegator's own rules, and before the first call tell the user that the whole text goes to that service under their account and wait for their yes.
+
+   When a call ends, copy its answer in. Save the workflow's return value to `RUN_DIR/results.json` first if it is not there yet (step 5), then:
+   ```sh
+   python3 SKILL_DIR/scripts/panel.py answer --run-dir RUN_DIR --kind reader --name NAME --result DELEGATOR_RUN_DIR/result.json
+   ```
+   It takes the answer only from a result marked complete, and records the model that answered. If the delegator is not installed, is too old for `--answer-schema`, or the call fails, say so in the report and leave the seat unanswered. Do not substitute a Claude reader silently: the second model is there because it disagrees with the first.
 5. **Save and check the quotes.** Write the workflow's return value to `RUN_DIR/results.json`, then:
    ```sh
    python3 SKILL_DIR/scripts/panel.py quotes --run-dir RUN_DIR
@@ -156,7 +162,7 @@ The language stage. It answers one question, how the page reads, and it takes th
    python3 SKILL_DIR/scripts/panel.py style --run-dir RUN_DIR
    ```
    `style` writes repeated phrases and the longest sentences to `style.json`. They are leads for the editor, not faults: a repeated name is correct, and a long sentence that holds together stays.
-2. **Mark.** Two or three markers read the text as the main reader and mark where the reading stumbled: read twice, lost the thread, odd wording, repeats, could be plainer. They propose no wording and say nothing about content. Call the workflow with `panel.py args --mode mark`. For a marker on another model, build its prompt with `panel.py marker-prompt --panel PANEL.md --run-dir RUN_DIR --marker NAME` and send it through the delegator as in Review. Save everything as `RUN_DIR/marks.json` in the workflow's shape, `{"markers": [{"name", "model", "result"}]}`, then:
+2. **Mark.** Two or three markers read the text as the main reader and mark where the reading stumbled: read twice, lost the thread, odd wording, repeats, could be plainer. They propose no wording and say nothing about content. Call the workflow with `panel.py args --mode mark`. For a marker on another model, build its prompt with `panel.py marker-prompt --panel PANEL.md --run-dir RUN_DIR --marker NAME` and send it through the delegator as in Review, with the `mark-schema.json` it writes. Save the workflow's markers as `RUN_DIR/marks.json` in the workflow's shape, `{"markers": [{"name", "model", "result"}]}`, add each delegator answer with `panel.py answer --kind mark --name NAME --result DELEGATOR_RUN_DIR/result.json`, then:
    ```sh
    python3 SKILL_DIR/scripts/panel.py marks --run-dir RUN_DIR
    ```

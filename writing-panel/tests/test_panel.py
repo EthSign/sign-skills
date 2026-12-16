@@ -131,6 +131,59 @@ class PanelTest(unittest.TestCase):
         self.assertIn("Third paragraph stays the same.", prompt)
         self.assertNotIn("score of", prompt)
 
+    def test_other_model_seat_gets_a_schema_file_and_the_delegator_call(self):
+        done = run("reader-prompt", "--panel", self.panel, "--run-dir", self.run_dir, "--seat", "other")
+        schema = json.loads((self.run_dir / "reader-schema.json").read_text())
+        self.assertEqual(schema["type"], "object")
+        self.assertIn("said_back", schema["properties"])
+        self.assertIn("--answer-schema", done.stderr)
+        self.assertIn("--model gemini-4-carbon --effort xhigh", done.stderr)
+        self.assertIn("panel.py answer", done.stderr)
+        # A seat on a Claude model runs in the workflow and needs neither.
+        quiet = run("reader-prompt", "--panel", self.panel, "--run-dir", self.run_dir, "--seat", "second")
+        self.assertEqual(quiet.stderr, "")
+
+    def test_answer_copies_a_complete_delegator_result_and_refuses_an_incomplete_one(self):
+        (self.run_dir / "results.json").write_text(json.dumps(
+            {"mode": "review", "readers": [{"seat": "reader", "model": "session model", "result": {"said_back": "x"}}],
+             "checker": None}))
+        out = self.dir / "delegated"
+        out.mkdir()
+        (out / "metadata.json").write_text(json.dumps({"model_resolved": "gemini-4-carbon-high"}))
+        (out / "result.json").write_text(json.dumps({"status": "complete", "complete": True, "review": {"said_back": "y"}}))
+        run("answer", "--run-dir", self.run_dir, "--kind", "reader", "--name", "other", "--result", out / "result.json")
+        run("answer", "--run-dir", self.run_dir, "--kind", "reader", "--name", "other", "--result", out / "result.json")
+        readers = json.loads((self.run_dir / "results.json").read_text())["readers"]
+        self.assertEqual([r["seat"] for r in readers], ["reader", "other"])
+        self.assertEqual(readers[1]["model"], "gemini-4-carbon-high")
+        self.assertEqual(readers[1]["result"], {"said_back": "y"})
+        (out / "result.json").write_text(json.dumps({"status": "incomplete", "complete": False, "review": None}))
+        refused = run("answer", "--run-dir", self.run_dir, "--kind", "reader", "--name", "other",
+                      "--result", out / "result.json", ok=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("do not substitute", refused.stderr)
+
+    def test_answer_schemas_match_the_workflow_script(self):
+        import re
+        import shutil
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed; the schemas cannot be read out of workflows/panel.js")
+        root = SCRIPT.parent.parent
+        source = (root / "workflows" / "panel.js").read_text(encoding="utf-8").replace("export const meta", "const meta", 1)
+        first = re.search(r"(?m)^if \(A\.mode", source).start()
+        source = (source[:first] + "console.log(JSON.stringify({reader: READER_SCHEMA, mark: MARK_SCHEMA})); return;\n"
+                  + source[first:])
+        stub = ("const args = {mode: 'none'}; const log = () => {}; const phase = () => {};\n"
+                "const agent = async () => null; const parallel = async (ts) => Promise.all(ts.map((t) => t()));\n"
+                "(async () => {\n" + source + "\n})();\n")
+        script = self.dir / "schemas.js"
+        script.write_text(stub, encoding="utf-8")
+        printed = subprocess.run([node, str(script)], capture_output=True, text=True)
+        self.assertEqual(printed.returncode, 0, printed.stderr)
+        saved = json.loads((root / "assets" / "answer-schemas.json").read_text(encoding="utf-8"))
+        self.assertEqual(json.loads(printed.stdout), saved)
+
 
 POLISH_PANEL = PANEL.replace('"word_limit": 20}', """"word_limit": 20,
  "polish": {"markers": [{"name": "one"}, {"name": "two", "model": "gemini", "variant": "gemini-4-neon"}],
@@ -147,6 +200,7 @@ A grant cannot carry its purpose. It is paid and then it is gone.
 
 The last paragraph is fine as it is.
 """
+
 
 
 class PolishTest(unittest.TestCase):
