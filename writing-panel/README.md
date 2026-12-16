@@ -22,9 +22,9 @@ paper:
 | Mode | What happens | Agents |
 | --- | --- | --- |
 | Setup | You and Claude write the document's panel file, starting with a half-page purpose page | 0 |
-| Review | Three or four cold readers and one rule checker read a frozen copy of the text, once | 4 or 5 |
+| Review | Four cold readers, one on each model of the lineup, and one rule checker read a frozen copy of the text, once | 5 |
 | Compare | After an edit, one fresh reader sees old and new wording unlabelled and picks one, or says "no difference" | 1 |
-| Polish | Once the content is settled: two or three readers mark where the reading stumbled, one editor proposes wording, and one fresh reader judges each edit blind | 4 or 5 |
+| Polish | Once the content is settled: four readers mark where the reading stumbled, one editor proposes wording, and one fresh reader judges each edit blind | 6 |
 | Learn | A human reader's point that the panel missed becomes a question every later run asks | 0 |
 
 The rules it holds to:
@@ -60,17 +60,24 @@ sentence really is in the text, the blind pairing of old and new wording and
 the applying of the edits that won are done by
 [`scripts/panel.py`](scripts/panel.py) and use no model.
 
-## Why three or four readers
+## Why four readers on four models
 
 More readers of the same kind add little. Readers on one model share blind
-spots, so a fourth mostly repeats the first, and with many readers almost any
-remark is raised twice, which defeats rule 4. The seats are spent on
-differences: the main reader, the same side on other models, and the reader
-with most to lose. A panel file can pin a seat to `fable`, `opus`, `sonnet` or
-`haiku`, or send it to a named Gemini or Codex model through the delegator
-skills (for example `gemini-4-neon` for one seat and `gemini-4-carbon` for
-another), so that a shared finding was reached by two models. A fourth reader
-earns its place only when it brings a model and a stake the other three lack.
+spots, so a second reader on it mostly repeats the first, and with many
+readers almost any remark is raised twice, which defeats rule 4. So every
+review and every polish sits on the same four models: Fable, Opus, Gemini
+Carbon and Gemini Neon. Two makers, two models each, and a shared finding is
+worth most when it was reached on both sides. Sonnet and Haiku are left out:
+a smaller model from a maker already seated adds a voice to the count and no
+new view. The roles are spent on differences too: the main reader on models
+from both makers, and the reader with most to lose. A fifth reader earns its
+place only when it brings a stake the four lack.
+
+The two Gemini seats send the whole text to Google under the owner's account.
+The owner agrees to that once, when the panel file is set up, and the skill
+does not ask again before each run. A text that must not leave the machine
+gets a panel file without those seats, and its report says the lineup was
+short.
 
 Every seat and the rule checker run at `high` thinking effort by default, set
 in the workflow and not inherited from the session, so two runs are comparable
@@ -91,11 +98,11 @@ nothing about any one document.
 - Claude Code with the Workflow tool. Without it the skill falls back to plain
   subagents with the same prompts.
 - Python 3.9 or later, standard library only.
-- Optional: [`gemini-delegator`](../gemini-delegator/) 1.2.0 or later for a
-  seat or a marker on a Gemini model; it needs that version's
-  `--answer-schema` so the answer comes back in the panel's fields.
-  [`codex-delegator`](../codex-delegator/) has no such option yet. Text given
-  to such a seat is sent to that provider, and the skill asks first.
+- [`gemini-delegator`](../gemini-delegator/) 1.2.0 or later, for the two
+  Gemini seats of the standard lineup; it needs that version's
+  `--answer-schema` so the answer comes back in the panel's fields. Without
+  it those seats stay empty and the report says so.
+  [`codex-delegator`](../codex-delegator/) has no such option yet.
 
 ## Install
 

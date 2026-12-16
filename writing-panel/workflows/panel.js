@@ -328,7 +328,7 @@ if (!A.text_path) throw new Error('args.text_path is required')
 const seats = list(A.seats)
 // Every seat may sit on another model, which the session runs through a delegator; the rule checker still runs here.
 if (!seats.length) log('No seat runs on a Claude model: only the rule checker runs in this workflow.')
-if (seats.length > 4) log(`Running ${seats.length} Claude readers; the panel is designed for three or four readers in all.`)
+if (seats.length > 4) log(`Running ${seats.length} Claude readers; the panel is designed for four readers in all, two of them on Gemini.`)
 
 const jobs = seats.map((seat) => () =>
   agent(readerPrompt(seat), { label: `reader:${seat.name}`, phase: 'Read', schema: READER_SCHEMA, model: tierOf(seat), effort: seat.effort || 'high' })

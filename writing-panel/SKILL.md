@@ -35,8 +35,8 @@ Content comes before language. Polishing sentences that may still be cut is wast
 5. **The panel never changes the document and never starts another round.** It reports once per stage. Review reports findings. Polish proposes wording and writes a polished copy in the run folder. The owner applies what they accept, and a second pass happens only when the owner asks.
 6. **Edits are tested blind.** A fresh reader sees old and new wording unlabelled and picks one or says "no difference". An edit that does not win goes back. This holds for the owner's edits after a review and for every edit the language editor proposes.
 7. **Human readers outrank the panel.** When a person catches what the panel missed, add it to the panel file so every later run asks about it.
-8. **Differences beat headcount.** Readers on one model share blind spots, so a fourth reader of the same kind mostly repeats the first. Add a reader only when it brings a different model and a different stake. A shared finding is worth most when the two readers who raised it ran on different models.
-9. **Stay small.** Three or four readers and one rule checker for a review; two or three markers, one editor and one judge for a polish. Word counts, term checks, quote checks, repeated phrases, the pairing of old and new wording and the applying of edits are done by script and cost no tokens.
+8. **Four models read every piece.** Readers on one model share blind spots, so the panel sits on four: Fable, Opus, Gemini Carbon and Gemini Neon, all four in every review and every polish. A shared finding is worth most when the readers who raised it ran on models from different makers. Sonnet and Haiku are not in the lineup: a smaller model from a maker already seated adds a voice to the count and no new view. Add a fifth reader only for a stake the four seats do not cover.
+9. **Stay small.** Four readers and one rule checker for a review; four markers, one editor and one judge for a polish. Word counts, term checks, quote checks, repeated phrases, the pairing of old and new wording and the applying of edits are done by script and cost no tokens.
 10. **Language edits do not change what the text says.** The editor may not add, cut or soften a claim. The blind judge is asked whether the meaning differs, and an edit it flags is held for the owner and not applied.
 
 ## The panel file
@@ -44,6 +44,12 @@ Content comes before language. Polishing sentences that may still be cut is wast
 Each document has one panel file, kept in its own repository beside the document's working notes (for example `knowledge/<document>/panel.md`). It holds where the document stands, the purpose page, the seats, the rules, the language settings, and the list of what human readers caught. Copy `assets/panel-template.md` to start one; the template explains each part. The skill holds the method and nothing about any one document.
 
 If the user names no panel file, look for a `panel.md` near the document. If there is none, you are in **Setup**.
+
+## The lineup, and text that leaves the machine
+
+The seats and the markers in the panel file name the models. The standard lineup is `fable`, `opus`, and `gemini` twice, with `variant` `gemini-4-carbon` and `gemini-4-neon`. The template starts with it, and `panel.py config` and `panel.py args` print a note on stderr when a panel file departs from it. Pin `fable` and `opus` by name: `claude` means whatever model the session runs on, so the lineup would change with the session. When a newer model replaces one of the four, change the panel file and `LINEUP` in `scripts/panel.py` together.
+
+A Gemini seat sends the whole text to Google under the user's account. The owner agrees to that once, at Setup, by keeping those seats in the panel file. From then on the seats are the owner's standing yes: do not ask before a run. Say in one line that two readers are on Gemini, and start them. Leave a Gemini seat out only when the user or the repository's rules say this text must not leave the machine, and then say in the report that the lineup was short and which models read.
 
 ## Which mode
 
@@ -65,6 +71,8 @@ Write the panel file with the owner. Fill what you can from the repository's dec
 
 The hard part is the main reader. One named kind of person, what they already believe, how much they read and how fast, and what they should do afterwards. "Policymakers and the public" is two documents.
 
+Seat the standard lineup unless the owner wants another. Spread the roles over the four models so that the main reader sits on at least two models from different makers; a seat's role is a judgment about the piece, its model is not. Tell the owner here, once, that the two Gemini seats send the whole text to Google under their account. A text that must not leave the machine gets a panel file without them.
+
 ## Review
 
 1. **Freeze the text.** Reviewers and the record must see the same words.
@@ -76,18 +84,18 @@ The hard part is the main reader. One named kind of person, what they already be
    ```sh
    python3 SKILL_DIR/scripts/panel.py checks --panel PANEL.md --run-dir RUN_DIR
    ```
-3. **Run the readers and the rule checker.** Call the workflow with the arguments from `panel.py args --mode review`. A seat whose model is `claude` runs on the session's model; `fable`, `opus`, `sonnet` or `haiku` pins that model for the seat. Every seat and the rule checker run at `high` effort unless the seat says otherwise, so a run does not depend on how the session happens to be set and the user has nothing to tune.
+3. **Run the readers and the rule checker.** Call the workflow with the arguments from `panel.py args --mode review`. A seat whose model is `claude` runs on the session's model; `fable` or `opus` pins that model for the seat (`sonnet` and `haiku` are accepted and are not in the lineup). Every seat and the rule checker run at `high` effort unless the seat says otherwise, so a run does not depend on how the session happens to be set and the user has nothing to tune.
 4. **Run any seat on another model yourself.** A seat with `"model": "gemini"` or `"codex"` goes through that delegator skill, once, while the workflow runs. Build its prompt, which carries the frozen text because the other model gets no file access:
    ```sh
    python3 SKILL_DIR/scripts/panel.py reader-prompt --panel PANEL.md --run-dir RUN_DIR --seat NAME
    ```
-   It also writes `RUN_DIR/reader-schema.json`, the readers' answer fields, and prints on stderr the delegator call to make and the `panel.py answer` call that follows it. Make the call as a standalone run of the delegator (no repository), with the prompt file, `--answer-schema` (gemini-delegator 1.2.0 or later), the seat's `variant` as `--model`, its `effort` as `--effort`, and a new empty run directory outside the repository. Start it in the background: a Gemini reader at `high` effort can take several minutes. Two Gemini seats are two separate calls; start them together. Follow the delegator's own rules, and before the first call tell the user that the whole text goes to that service under their account and wait for their yes.
+   It also writes `RUN_DIR/reader-schema.json`, the readers' answer fields, and prints on stderr the delegator call to make and the `panel.py answer` call that follows it. Make the call as a standalone run of the delegator (no repository), with the prompt file, `--answer-schema` (gemini-delegator 1.2.0 or later), the seat's `variant` as `--model`, its `effort` as `--effort`, and a new empty run directory outside the repository. Start it in the background: a Gemini reader at `high` effort can take several minutes. Two Gemini seats are two separate calls; start them together. Follow the delegator's own rules. Do not ask before these calls: the seats in the panel file are the owner's standing yes (see the lineup section above). Say in one line that these readers are on Gemini, and go on.
 
    When a call ends, copy its answer in. Save the workflow's return value to `RUN_DIR/results.json` first if it is not there yet (step 5), then:
    ```sh
    python3 SKILL_DIR/scripts/panel.py answer --run-dir RUN_DIR --kind reader --name NAME --result DELEGATOR_RUN_DIR/result.json
    ```
-   It takes the answer only from a result marked complete, and records the model that answered. If the delegator is not installed, is too old for `--answer-schema`, or the call fails, say so in the report and leave the seat unanswered. Do not substitute a Claude reader silently: the second model is there because it disagrees with the first.
+   It takes the answer only from a result marked complete, and records the model that answered. If the delegator is not installed, is too old for `--answer-schema`, or the call fails, say so in the report and leave the seat unanswered. Do not substitute a Claude reader silently: the second model is there because it disagrees with the first. A review that ran without its Gemini seats says so in the report's first lines and under "What this panel cannot tell you".
 5. **Save and check the quotes.** Write the workflow's return value to `RUN_DIR/results.json`, then:
    ```sh
    python3 SKILL_DIR/scripts/panel.py quotes --run-dir RUN_DIR
@@ -162,7 +170,7 @@ The language stage. It answers one question, how the page reads, and it takes th
    python3 SKILL_DIR/scripts/panel.py style --run-dir RUN_DIR
    ```
    `style` writes repeated phrases and the longest sentences to `style.json`. They are leads for the editor, not faults: a repeated name is correct, and a long sentence that holds together stays.
-2. **Mark.** Two or three markers read the text as the main reader and mark where the reading stumbled: read twice, lost the thread, odd wording, repeats, could be plainer. They propose no wording and say nothing about content. Call the workflow with `panel.py args --mode mark`. For a marker on another model, build its prompt with `panel.py marker-prompt --panel PANEL.md --run-dir RUN_DIR --marker NAME` and send it through the delegator as in Review, with the `mark-schema.json` it writes. Save the workflow's markers as `RUN_DIR/marks.json` in the workflow's shape, `{"markers": [{"name", "model", "result"}]}`, add each delegator answer with `panel.py answer --kind mark --name NAME --result DELEGATOR_RUN_DIR/result.json`, then:
+2. **Mark.** The markers, one on each model of the lineup, read the text as the main reader and mark where the reading stumbled: read twice, lost the thread, odd wording, repeats, could be plainer. They propose no wording and say nothing about content. Call the workflow with `panel.py args --mode mark`. For a marker on another model, build its prompt with `panel.py marker-prompt --panel PANEL.md --run-dir RUN_DIR --marker NAME` and send it through the delegator as in Review, with the `mark-schema.json` it writes. Save the workflow's markers as `RUN_DIR/marks.json` in the workflow's shape, `{"markers": [{"name", "model", "result"}]}`, add each delegator answer with `panel.py answer --kind mark --name NAME --result DELEGATOR_RUN_DIR/result.json`, then:
    ```sh
    python3 SKILL_DIR/scripts/panel.py marks --run-dir RUN_DIR
    ```

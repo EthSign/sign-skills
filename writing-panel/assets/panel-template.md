@@ -49,22 +49,25 @@ add the question or rule that would have caught it to the settings block.
 
 ## 5. Settings
 
-One JSON block, read by the skill's script. Three or four seats is the design: the
-main reader, the same side again on other models, and the reader most likely
-to object. `model` is `claude` (the model of the
-session that runs the panel), a Claude model pinned by name (`fable`, `opus`,
-`sonnet`, `haiku`), or `gemini` or `codex` through the delegator skills. For a
-Gemini or Codex seat, `variant` names the model to ask for (for example
-`gemini-4-neon` or `gemini-4-carbon`); leave it out for the delegator's default.
-Give the seats different models where you can: readers on one model agree too
-easily. `effort` is optional and defaults to `high` for every seat; raise or
-lower it for one seat only with a reason.
+One JSON block, read by the skill's script. Four seats on four models is the
+design: `fable`, `opus`, and `gemini` twice, with `variant` `gemini-4-carbon`
+and `gemini-4-neon`. Keep all four models and move the roles as the piece
+needs: the main reader on models from both makers, and the reader most likely
+to object. `claude` is also accepted and means the model of the session that
+runs the panel, so it changes from run to run; pin a name. `effort` is
+optional and defaults to `high` for every seat; raise or lower it for one seat
+only with a reason.
+
+The two Gemini seats send the whole text to Google under the owner's account.
+Keeping them here is the owner's standing yes, and the skill does not ask
+again before a run. Delete them for a text that must not leave the machine.
 Paths in `rule_files` are relative to this file.
 
 `polish` is for the language stage, which runs after the content is settled.
 `reader` is the seat the markers and the judge read as, usually the main
-reader. `markers` are two or three readers on different models who mark where
-the reading stumbled; each takes `model`, `variant` and `effort` like a seat.
+reader. `markers` are four readers, one on each model of the lineup, who mark
+where the reading stumbled; each takes `model`, `variant` and `effort` like a
+seat.
 `editor` proposes wording and `judge` compares each edit blind; both run on a
 Claude model, and should not be the same one where you can avoid it.
 `style_rules` are the house rules for prose, one sentence each. `style_files`
@@ -79,14 +82,30 @@ are style guides the editor reads, relative to this file or absolute.
       "who": "<one person: role, institution, country or market>",
       "believes": "<what they assume and worry about before reading>",
       "reads": "<how much they read and how fast>",
-      "model": "claude"
+      "model": "fable"
+    },
+    {
+      "name": "main-reader-carbon",
+      "who": "<the main reader again, in the same words>",
+      "believes": "<the same>",
+      "reads": "<the same>",
+      "model": "gemini",
+      "variant": "gemini-4-carbon"
+    },
+    {
+      "name": "same-side",
+      "who": "<someone beside the main reader: their staff, adviser or peer>",
+      "believes": "<their starting position>",
+      "reads": "<how they read it>",
+      "model": "gemini",
+      "variant": "gemini-4-neon"
     },
     {
       "name": "objector",
       "who": "<the reader with most to lose>",
       "believes": "<their starting position>",
       "reads": "<how they read it>",
-      "model": "claude"
+      "model": "opus"
     }
   ],
   "say_back": [
@@ -106,10 +125,12 @@ are style guides the editor reads, relative to this file or absolute.
   "polish": {
     "reader": "main-reader",
     "markers": [
-      {"name": "first", "model": "claude"},
-      {"name": "second", "model": "opus"}
+      {"name": "fable", "model": "fable"},
+      {"name": "opus", "model": "opus"},
+      {"name": "carbon", "model": "gemini", "variant": "gemini-4-carbon"},
+      {"name": "neon", "model": "gemini", "variant": "gemini-4-neon"}
     ],
-    "editor": {"model": "claude"},
+    "editor": {"model": "fable"},
     "judge": {"model": "opus"},
     "style_rules": [
       "<a rule for the prose, for example: a long sentence that reads well is not shortened>"

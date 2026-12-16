@@ -74,6 +74,19 @@ class PanelTest(unittest.TestCase):
         self.panel.write_text(PANEL.replace('"opus"', '"gpt"'), encoding="utf-8")
         self.assertNotEqual(run("config", "--panel", self.panel, ok=False).returncode, 0)
 
+    def test_lineup_notes_name_what_is_missing_and_what_is_not_pinned(self):
+        notes = run("config", "--panel", self.panel).stderr
+        self.assertIn("no seat runs on fable, gemini-4-neon", notes)
+        self.assertIn("seat reader runs on whatever model the session uses", notes)
+        full = PANEL.replace('{"name": "reader", "who": "A reader."}', '{"name": "reader", "who": "A reader.", "model": "fable"}')
+        full = full.replace('"effort": "xhigh"}]', '"effort": "xhigh"},\n  {"name": "neon", "who": "A fourth.", "model": "gemini", "variant": "gemini-4-neon"}]')
+        self.panel.write_text(full, encoding="utf-8")
+        self.assertNotIn("lineup:", run("config", "--panel", self.panel).stderr)
+        self.panel.write_text(full.replace('"model": "opus"', '"model": "sonnet"'), encoding="utf-8")
+        notes = run("config", "--panel", self.panel).stderr
+        self.assertIn("no seat runs on opus", notes)
+        self.assertIn("seat second runs on sonnet, which is not in the standard lineup", notes)
+
     def test_freeze_cuts_to_the_text_and_refuses_to_overwrite(self):
         text = (self.run_dir / "text.md").read_text(encoding="utf-8")
         self.assertTrue(text.startswith("> The quick brown fox"))

@@ -38,6 +38,10 @@ SEAT_KEYS = ("name", "who")
 CLAUDE_MODELS = ("claude", "fable", "opus", "sonnet", "haiku")
 OTHER_MODELS = ("gemini", "codex")
 MODELS = CLAUDE_MODELS + OTHER_MODELS
+# The standard lineup: every review and every polish reads on these four models, two from
+# each maker. A model is named as (model, variant). Change it here and in the panel files
+# together when a newer model replaces one of the four.
+LINEUP = (("fable", None), ("opus", None), ("gemini", "gemini-4-carbon"), ("gemini", "gemini-4-neon"))
 # How hard a seat thinks. Every seat defaults to "high": enough to read with care, and the
 # same on every run whatever effort the session happens to be set to.
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -110,6 +114,22 @@ def check_member(member: dict, label: str) -> None:
         fail(f"{label}: \"variant\" names a Gemini or Codex model; pin a Claude model with \"model\"")
 
 
+def lineup_notes(members: list[dict], what: str) -> list[str]:
+    """Say where a set of seats or markers departs from the standard lineup."""
+    notes = []
+    seated = {(m["model"], m.get("variant") if m["model"] in OTHER_MODELS else None) for m in members}
+    missing = [variant or model for model, variant in LINEUP if (model, variant) not in seated]
+    if missing:
+        notes.append(f"lineup: no {what} runs on {', '.join(missing)}; the standard lineup is "
+                     + ", ".join(variant or model for model, variant in LINEUP))
+    for member in members:
+        if member["model"] == "claude":
+            notes.append(f"lineup: {what} {member['name']} runs on whatever model the session uses; pin fable or opus")
+        elif (member["model"], member.get("variant") if member["model"] in OTHER_MODELS else None) not in LINEUP:
+            notes.append(f"lineup: {what} {member['name']} runs on {member.get('variant') or member['model']}, which is not in the standard lineup")
+    return notes
+
+
 def check_polish(config: dict, base: Path) -> None:
     polish = config["polish"]
     seat_names = [seat["name"] for seat in config["seats"]]
@@ -141,7 +161,13 @@ def check_polish(config: dict, base: Path) -> None:
 
 
 def cmd_config(args: argparse.Namespace) -> None:
-    print(json.dumps(load_config(Path(args.panel)), ensure_ascii=False, indent=2))
+    config = load_config(Path(args.panel))
+    print(json.dumps(config, ensure_ascii=False, indent=2))
+    notes = lineup_notes(config["seats"], "seat")
+    if config.get("polish"):
+        notes += lineup_notes(config["polish"]["markers"], "marker")
+    for note in notes:
+        print("note: " + note, file=sys.stderr)
 
 
 # ------------------------------------------------------------------ freeze
@@ -821,6 +847,7 @@ def cmd_args(args: argparse.Namespace) -> None:
         for seat in config["seats"]:
             if seat["model"] in OTHER_MODELS:
                 notes.append(f"seat {seat['name']} runs on {seat.get('variant') or seat['model']}: build its prompt with reader-prompt and send it through the {seat['model']}-delegator")
+        notes += lineup_notes(config["seats"], "seat")
     elif args.mode in ("mark", "edit"):
         if polish is None:
             fail("the panel file has no \"polish\" settings; add them from the template")
@@ -831,6 +858,7 @@ def cmd_args(args: argparse.Namespace) -> None:
             for marker in polish["markers"]:
                 if marker["model"] in OTHER_MODELS:
                     notes.append(f"marker {marker['name']} runs on {marker.get('variant') or marker['model']}: build its prompt with marker-prompt and send it through the {marker['model']}-delegator")
+            notes += lineup_notes(polish["markers"], "marker")
         else:
             merged = json.loads(read(run_dir / "marks-merged.json"))
             style = json.loads(read(run_dir / "style.json")) if (run_dir / "style.json").exists() else {}
