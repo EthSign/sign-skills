@@ -13,6 +13,7 @@ Reusable internal Codex and Claude Code skills for Sign projects.
 | [`codex-delegator`](codex-delegator/) | Lets Claude Code ask the installed Codex CLI for an independent, read-only review of code changes or plans, or of a document or question against the code at an exact commit. |
 | [`gemini-delegator`](gemini-delegator/) | Lets Claude Code ask Gemini, through the installed Antigravity CLI, for an independent, read-only review of code changes or plans, or of a document or question against the code at an exact commit. |
 | [`sign-slide-design`](sign-slide-design/) | Creates, redesigns, and reviews presentation decks against the official Sign deck design system. |
+| [`writing-panel`](writing-panel/) | Claude Code only. Reviews a piece of writing with three cold AI readers and a rule checker that start from the piece's agreed purpose, give no scores and never edit; tests an edit by a blind comparison of old and new wording. |
 
 Each skill is self-contained and includes a reader-facing `README.md`, an agent-facing `SKILL.md`, metadata, and any references, scripts, or approved assets needed to do the work faithfully. Import details and third-party licensing are recorded in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and in the affected skill directory.
 
