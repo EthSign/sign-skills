@@ -66,6 +66,38 @@ schema = json.loads(Path(option("--json-schema")).read_text(encoding="utf-8"))
 if mode == "no_stdin":
     time.sleep(30)
 prompt = sys.stdin.read()
+START_ERROR = ('invalid model selection (--model "fixture" --effort ""): model fixture is not recognized as a known '
+               "model or custom model in settings")
+
+
+def start_failure(**changes):
+    # What agy 1.5.31 wrote when it failed while starting: one error result and nothing else.
+    body = {"conversation_id": "", "status": "ERROR", "response": "", "error": START_ERROR, "duration_seconds": 0,
+            "num_turns": 0, "finished_reason": "error",
+            "usage": {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0}}
+    body.update(changes)
+    emit("result", body)
+    print("error: " + START_ERROR, file=sys.stderr)
+    sys.exit(1)
+
+
+if mode == "startup_error":
+    # Fails every time, or only as often as the counter file says, so a restart can be seen to succeed.
+    counter = os.environ.get("DELEGATOR_TEST_START_FAILURES")
+    left = int(Path(counter).read_text(encoding="ascii")) if counter else 1
+    if left > 0:
+        if counter:
+            Path(counter).write_text(str(left - 1), encoding="ascii")
+        start_failure()
+if mode == "startup_error_after_tokens":
+    start_failure(usage={"input_tokens": 12, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 12})
+if mode == "startup_error_with_conversation":
+    start_failure(conversation_id=CONVERSATION)
+if mode == "startup_error_after_a_turn":
+    start_failure(num_turns=1)
+if mode == "dies_without_result":
+    print("warning: fixture noise\nerror: fixture crash before any event\nFix: unrelated advice", file=sys.stderr)
+    sys.exit(1)
 if os.environ.get("DELEGATOR_TEST_PROMPT_COPY"):
     Path(os.environ["DELEGATOR_TEST_PROMPT_COPY"]).write_text(prompt, encoding="utf-8")
 if mode == "option_like_id":
@@ -75,6 +107,9 @@ if mode != "missing_init":
                   "cwd": os.getcwd(), "agent": None if mode == "wrong_agent" else option("--agent"),
                   "tools": ["read_file", "run_command", "write_to_file", "search_web"],
                   "permission_mode": "request-review"}, conversation_id=CONVERSATION)
+if mode == "startup_error_after_init":
+    # The same error result, but a session had begun: it has an agent, a model and a conversation.
+    start_failure()
 emit("step_update", {"conversation_id": CONVERSATION, "step_index": 0, "state": "DONE", "step_type": "user_input"})
 
 
@@ -83,6 +118,9 @@ def labelled(name):
 
 
 result = {"complete": mode != "partial", "summary": "Offline fixture", "findings": [], "limitations": []}
+if os.environ.get("DELEGATOR_TEST_ANSWER"):
+    # The answer a caller's own schema asked for, fitting or not.
+    result = json.loads(os.environ["DELEGATOR_TEST_ANSWER"])
 if mode == "timeout_partial":
     # A result followed by a hang: the wrapper must keep the timeout and the partial evidence.
     emit("result", {"conversation_id": CONVERSATION, "status": "SUCCESS", "response": "", "num_turns": 1,

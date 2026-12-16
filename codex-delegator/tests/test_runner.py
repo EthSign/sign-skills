@@ -681,6 +681,20 @@ class RunnerTests(unittest.TestCase):
             with self.subTest(sibling=path.parent.parent.name):
                 self.assertEqual(path.read_bytes(), own, f"{path} differs; copy one over the other")
 
+    def test_core_options_this_adapter_does_not_offer_stay_off(self):
+        # The shared core can take a caller's answer schema and restart a start that never reached the
+        # model. Codex offers neither: the flag is unknown here, and a failed run is one attempt.
+        self.assertFalse(runner.PROVIDER.answer_schema)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            runner.arguments(["--prompt", "x", "--answer-schema", str(self.prompt)])
+        code, meta, directory = self.invoke("failed")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(self.children), 1)
+        self.assertNotIn("start_attempts", meta)
+        self.assertNotIn("answer_schema", meta)
+        self.assertFalse((directory / "first-attempt-stream.jsonl").exists())
+        self.assertEqual(json.loads((directory / "schema.json").read_text(encoding="utf-8")), core.SCHEMA)
+
     def test_total_terminal_storage_failure_emits_fallback(self):
         meta = {"status": "complete", "complete": True, "codex_started": True, "codex_start_attempted": True}
         output = io.StringIO()

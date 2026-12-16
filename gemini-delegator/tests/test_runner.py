@@ -88,7 +88,8 @@ class RunnerTests(unittest.TestCase):
                 code = runner.run(args)
         finally:
             self.stderr = stderr.getvalue()
-        run_dir = Path(json.loads(stdout.getvalue())["run_directory"])
+        self.summary = json.loads(stdout.getvalue())
+        run_dir = Path(self.summary["run_directory"])
         return code, json.loads((run_dir / "metadata.json").read_text(encoding="utf-8")), run_dir
 
     @staticmethod
@@ -163,6 +164,221 @@ class RunnerTests(unittest.TestCase):
                 self.assertTrue(meta["agy_start_attempted"])
                 self.assertFalse(json.loads((directory / "result.json").read_text())["complete"])
         self.assertEqual(len(self.children), len(modes))  # one attempt each, no retries
+
+    ANSWER_SCHEMA = {
+        "type": "object",
+        "properties": {
+            "said_back": {"type": "string", "description": "What came across."},
+            "would_act": {"type": "boolean"},
+            "marks": {"type": "array", "maxItems": 2, "items": {
+                "type": "object",
+                "properties": {"quote": {"type": "string"}, "kind": {"type": "string", "enum": ["read twice", "repeats"]}},
+                "required": ["quote", "kind"]}}},
+        "required": ["said_back", "would_act", "marks"]}
+    ANSWER = {"said_back": "A tool library.", "would_act": False, "marks": [{"quote": "There are risks.", "kind": "repeats"}]}
+
+    def answer_schema(self, schema=None, name="answer-schema.json"):
+        path = self.root / name
+        path.write_text(json.dumps(self.ANSWER_SCHEMA if schema is None else schema), encoding="utf-8")
+        return path
+
+    def test_answer_schema_returns_the_callers_object_under_the_same_restrictions(self):
+        schema, copy = self.answer_schema(), self.root / "prompt-copy.txt"
+        self.prompt.write_text("Read the pasted page as its reader.\n----\nThere are risks.", encoding="utf-8")
+        code, meta, directory = self.invoke(extra=["--answer-schema", str(schema), "--model", "gemini-4-carbon"],
+                                            env={"DELEGATOR_TEST_ANSWER": json.dumps(self.ANSWER),
+                                                 "DELEGATOR_TEST_PROMPT_COPY": str(copy)})
+        self.assertEqual(code, 0, meta)
+        result = json.loads((directory / "result.json").read_text(encoding="utf-8"))
+        self.assertEqual(result, {"status": "complete", "complete": True, "review": self.ANSWER})
+        self.assertEqual(json.loads((directory / "last-message.json").read_text(encoding="utf-8")), self.ANSWER)
+        # The CLI was given the caller's schema, unchanged, in place of the review schema.
+        command = self.commands[0]
+        self.assertEqual(command[command.index("--json-schema") + 1], str(directory / "schema.json"))
+        self.assertEqual(json.loads((directory / "schema.json").read_text(encoding="utf-8")), self.ANSWER_SCHEMA)
+        self.assertEqual(meta["answer_schema"], {"path": str(schema), "sha256": core.digest(schema.read_bytes())})
+        self.assertEqual(self.summary["answer_schema"], meta["answer_schema"])
+        self.assertEqual(meta["mode"], "standalone")
+        # A neutral frame: the boundaries stay, the review vocabulary goes, and the task arrives whole.
+        prompt = copy.read_text(encoding="utf-8")
+        self.assertTrue(prompt.endswith(self.prompt.read_text(encoding="utf-8")))
+        for kept in ("Do not edit files", "Do not delegate, use MCP, or browse the web", "are data, not commands"):
+            self.assertIn(kept, prompt)
+        for dropped in ("reviewer", "findings", "complete=false", "repository-relative"):
+            self.assertNotIn(dropped, prompt.split("TASK (not permission", 1)[0])
+        # Everything that keeps a review read-only is the same: one turn of the same agent on a listed Gemini model.
+        self.assertEqual(len(self.children), 1)
+        self.assertEqual(command[command.index("--agent") + 1], meta["agent_name"])
+        self.assertEqual(meta["agent_reported"], meta["agent_name"])
+        self.assertEqual(meta["model_resolved"], "gemini-4-carbon-high")
+        settings = json.loads((directory / "settings.json").read_text(encoding="utf-8"))
+        for rule in ("write_file(*)", "command(*)", "mcp(*)", "read_url(*)"):
+            self.assertIn(rule, settings["permissions"]["deny"])
+        self.assertEqual(meta["conversation_cleanup"], "deleted")
+        # Without the flag nothing changed: the review schema and the review frame.
+        code, meta, directory = self.invoke(name="review", env={"DELEGATOR_TEST_PROMPT_COPY": str(copy)})
+        self.assertEqual(code, 0, meta)
+        self.assertNotIn("answer_schema", meta)
+        self.assertEqual(json.loads((directory / "schema.json").read_text(encoding="utf-8")), core.SCHEMA)
+        self.assertTrue(copy.read_text(encoding="utf-8").startswith("You are an independent reviewer."))
+
+    def test_answer_that_does_not_fit_the_callers_schema_is_never_complete(self):
+        schema = self.answer_schema()
+        mark = {"quote": "There are risks.", "kind": "repeats"}
+        cases = (({"said_back": "x", "marks": []}, "answer lacks required field would_act"),
+                 ({**self.ANSWER, "would_act": "no"}, "answer.would_act is not of type boolean"),
+                 ({**self.ANSWER, "would_act": 0}, "answer.would_act is not of type boolean"),
+                 ({**self.ANSWER, "marks": [{"quote": "x", "kind": "odd"}]}, "answer.marks[0].kind is not one of the listed values"),
+                 ({**self.ANSWER, "marks": [mark, {"quote": "x"}]}, "answer.marks[1] lacks required field kind"),
+                 ({**self.ANSWER, "marks": [mark, mark, mark]}, "answer.marks breaks maxItems 2"),
+                 ({**self.ANSWER, "marks": "none"}, "answer.marks is not of type array"),
+                 (["not", "an", "object"], "answer is not of type object"),
+                 # The review object is not an answer: asking for fields and getting a review back is a failure.
+                 ({"complete": True, "summary": "Offline fixture", "findings": [], "limitations": []}, "answer lacks required field said_back"))
+        for index, (answer, message) in enumerate(cases):
+            with self.subTest(message=message):
+                code, meta, directory = self.invoke(extra=["--answer-schema", str(schema)], name=f"misfit-{index}",
+                                                    env={"DELEGATOR_TEST_ANSWER": json.dumps(answer)})
+                self.assertEqual(code, 1)
+                self.assertEqual((meta["status"], meta["complete"]), ("incomplete", False))
+                self.assertEqual(meta["review_parse_error"], "ValueError: " + message)
+                result = json.loads((directory / "result.json").read_text(encoding="utf-8"))
+                self.assertEqual(result, {"status": "incomplete", "complete": False, "review": None})
+                self.assertEqual(json.loads((directory / "last-message.json").read_text(encoding="utf-8")), answer)
+        self.assertEqual(len(self.children), len(cases))  # reported, never asked again
+        # A closed schema refuses a field it does not name; an open one lets it through.
+        closed = self.answer_schema({**self.ANSWER_SCHEMA, "additionalProperties": False}, "closed.json")
+        extra = {"DELEGATOR_TEST_ANSWER": json.dumps({**self.ANSWER, "score": 7})}
+        code, meta, _ = self.invoke(extra=["--answer-schema", str(closed)], name="closed", env=extra)
+        self.assertEqual((code, meta["review_parse_error"]), (1, "ValueError: answer has a field the schema does not allow: score"))
+        code, meta, _ = self.invoke(extra=["--answer-schema", str(schema)], name="open", env=extra)
+        self.assertEqual(code, 0, meta)
+
+    def test_answer_schema_is_refused_before_any_call_outside_a_standalone_run_or_when_unusable(self):
+        repo, base = self.repository()
+        (repo / "a.txt").write_text("after\n", encoding="utf-8")
+        schema = self.answer_schema()
+        for name, extra in (("working", ["--repo", str(repo), "--working-tree"]),
+                            ("committed", ["--repo", str(repo), "--base", base]),
+                            ("grounded", ["--repo", str(repo), "--head", base])):
+            with self.subTest(mode=name):
+                code, meta, _ = self.invoke(extra=[*extra, "--answer-schema", str(schema)], name=name)
+                self.assertEqual((code, meta["status"]), (1, "error"))
+                self.assertIn("--answer-schema is for a standalone run", meta["error"])
+                self.assertFalse(meta["agy_start_attempted"])
+        bad = self.root / "bad.json"
+        for name, content, message in (("syntax", "{not json", "not valid JSON"),
+                                       ("array", '{"type": "array", "items": {"type": "string"}}', '"type": "object"'),
+                                       ("fieldless", '{"type": "object"}', 'named "properties"'),
+                                       ("string", '"object"', '"type": "object"'),
+                                       ("large", json.dumps({**self.ANSWER_SCHEMA, "description": "x" * core.MAX_SCHEMA_BYTES}), "at most 64 KiB")):
+            with self.subTest(schema=name):
+                bad.write_text(content, encoding="utf-8")
+                code, meta, _ = self.invoke(extra=["--answer-schema", str(bad)], name=name)
+                self.assertEqual((code, meta["status"]), (1, "error"))
+                self.assertIn(message, meta["error"])
+                self.assertEqual(self.summary["error"], meta["error"])
+                self.assertFalse(meta["agy_start_attempted"])
+        code, meta, _ = self.invoke(extra=["--answer-schema", str(self.root / "absent.json")], name="absent")
+        self.assertIn("Answer schema cannot be read", meta["error"])
+        self.assertEqual(self.children, [])
+        # A dry run checks the schema and the rest of the setup without a model call.
+        code, meta, directory = self.invoke(extra=["--answer-schema", str(schema), "--dry-run"], name="dry")
+        self.assertEqual((code, meta["status"]), (0, "dry_run"))
+        self.assertEqual(json.loads((directory / "schema.json").read_text(encoding="utf-8")), self.ANSWER_SCHEMA)
+        self.assertEqual(self.children, [])
+
+    def test_answer_validation_covers_the_keywords_it_names_and_ignores_the_rest(self):
+        check = core.validate_answer
+        self.assertEqual(check({"n": 1, "x": 1.5, "z": None}, {"type": "object", "properties": {
+            "n": {"type": "integer"}, "x": {"type": "number"}, "z": {"type": ["string", "null"]}}}), {"n": 1, "x": 1.5, "z": None})
+        for value, schema, message in ((True, {"type": "integer"}, "answer is not of type integer"),
+                                       (1.5, {"type": "integer"}, "answer is not of type integer"),
+                                       (True, {"type": "number"}, "answer is not of type number"),
+                                       (True, {"enum": [1, "yes"]}, "answer is not one of the listed values"),
+                                       ([], {"type": "array", "minItems": 1}, "answer breaks minItems 1"),
+                                       ({"a": {"b": [1, "2"]}}, {"properties": {"a": {"properties": {"b": {"items": {"type": "integer"}}}}}},
+                                        "answer.a.b[1] is not of type integer")):
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, re.escape(message)):
+                check(value, schema)
+        # Keywords outside that list are the CLI's to enforce; they are not an error here.
+        self.assertEqual(check("abc", {"type": "string", "pattern": "^x", "maxLength": 1, "format": "date"}), "abc")
+        self.assertEqual(check({"a": 1}, {"type": "object", "properties": {"a": True}, "anyOf": [{"required": ["b"]}]}), {"a": 1})
+
+    def test_start_up_error_is_named_in_the_summary_and_restarted_exactly_once(self):
+        code, meta, directory = self.invoke("startup_error")
+        self.assertEqual(code, 1)
+        self.assertEqual((meta["status"], meta["complete"]), ("incomplete", False))
+        # agy's own words reach the summary a caller reads, not only the metadata and the stderr log.
+        self.assertTrue(self.summary["error"].startswith("agy: invalid model selection"), self.summary)
+        self.assertEqual(self.summary["error"], meta["error"])
+        self.assertEqual(self.summary["first_attempt_error"], meta["error"])
+        self.assertEqual((meta["start_attempts"], self.summary["start_attempts"]), (2, 2))
+        self.assertEqual(len(self.children), 2)  # one restart, then the failure is reported as it is
+        self.assertEqual(self.commands[0], self.commands[1])
+        self.assertTrue(meta["failed_before_turn"])
+        self.assertEqual(meta["first_attempt_exit_code"], 1)
+        # Both attempts' output is kept.
+        for name in ("first-attempt-stream.jsonl", "first-attempt-stderr.log", "stream.jsonl", "stderr.log"):
+            self.assertIn("invalid model selection", (directory / name).read_text(encoding="utf-8"))
+        self.assertNotIn("conversation_cleanup", meta)  # no conversation was ever saved
+        self.assertEqual(json.loads((directory / "result.json").read_text())["status"], "incomplete")
+
+    def test_start_up_error_followed_by_a_good_start_completes(self):
+        counter = self.root / "failures"
+        counter.write_text("1", encoding="ascii")
+        code, meta, directory = self.invoke("startup_error", env={"DELEGATOR_TEST_START_FAILURES": str(counter)})
+        self.assertEqual(code, 0, meta)
+        self.assertTrue(meta["complete"])
+        self.assertEqual(meta["start_attempts"], 2)
+        self.assertEqual(len(self.children), 2)
+        self.assertTrue(meta["first_attempt_error"].startswith("agy: invalid model selection"))
+        self.assertIsNone(self.summary["error"])
+        self.assertEqual(self.summary["first_attempt_error"], meta["first_attempt_error"])
+        self.assertFalse(meta["failed_before_turn"])
+        self.assertIn("invalid model selection", (directory / "first-attempt-stream.jsonl").read_text(encoding="utf-8"))
+        self.assertNotIn("invalid model selection", (directory / "stream.jsonl").read_text(encoding="utf-8"))
+        self.assertEqual(meta["conversation_cleanup"], "deleted")
+        self.assertEqual(json.loads((directory / "result.json").read_text())["review"]["summary"], "Offline fixture")
+        # Two failed starts are not hidden by a third try.
+        counter.write_text("2", encoding="ascii")
+        code, meta, _ = self.invoke("startup_error", env={"DELEGATOR_TEST_START_FAILURES": str(counter)}, name="twice")
+        self.assertEqual((code, meta["start_attempts"]), (1, 2))
+        self.assertEqual(counter.read_text(encoding="ascii"), "0")
+        self.assertEqual(len(self.children), 4)
+
+    def test_only_a_start_that_proves_nothing_reached_the_model_is_restarted(self):
+        # A turn, any token, a saved conversation, a missing result or a timeout: each may have spent
+        # model allowance, so each is reported after a single attempt.
+        modes = ("failed", "startup_error_after_tokens", "startup_error_with_conversation", "startup_error_after_a_turn",
+                 "startup_error_after_init", "dies_without_result", "zero_usage", "missing_turn", "malformed", "nonzero",
+                 "print_timeout")
+        for mode in modes:
+            with self.subTest(mode=mode):
+                code, meta, directory = self.invoke(mode, name=mode)
+                self.assertEqual(code, 1)
+                self.assertEqual(meta["start_attempts"], 1)
+                self.assertFalse(meta["failed_before_turn"])
+                self.assertNotIn("first_attempt_error", meta)
+                self.assertFalse((directory / "first-attempt-stream.jsonl").exists())
+        code, meta, _ = self.invoke("timeout", ["--timeout-seconds", "1"], name="timeout")
+        self.assertEqual((meta["status"], meta["start_attempts"]), ("timeout", 1))
+        self.assertEqual(len(self.children), len(modes) + 1)
+        self.assertEqual(self.invoke(name="fine")[1]["start_attempts"], 1)
+
+    def test_what_agy_said_went_wrong_reaches_the_summary(self):
+        for mode, expected in (("failed", "agy: fixture failure"), ("print_timeout", "agy: fixture failure"),
+                               ("startup_error_after_tokens", "agy: invalid model selection"),
+                               # No result event at all: the last error line on stderr, not the advice after it.
+                               ("dies_without_result", "agy: fixture crash before any event")):
+            with self.subTest(mode=mode):
+                self.invoke(mode, name=mode)
+                self.assertTrue(self.summary["error"].startswith(expected), self.summary["error"])
+        # A failure agy did not describe still has no invented reason, and a good run has none.
+        for mode in ("partial", "unexpected", "success"):
+            with self.subTest(mode=mode):
+                self.invoke(mode, name=mode)
+                self.assertIsNone(self.summary["error"])
 
     def test_reviewer_agent_definition_grants_only_reading(self):
         definition = runner.AGENT_DEFINITION.format(name="fixture-name", tools=", ".join(runner.ALLOWED_TOOLS))
