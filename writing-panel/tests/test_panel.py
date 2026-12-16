@@ -132,5 +132,154 @@ class PanelTest(unittest.TestCase):
         self.assertNotIn("score of", prompt)
 
 
+POLISH_PANEL = PANEL.replace('"word_limit": 20}', """"word_limit": 20,
+ "polish": {"markers": [{"name": "one"}, {"name": "two", "model": "gemini", "variant": "gemini-4-neon"}],
+            "judge": {"model": "opus"}, "style_rules": ["Plain words."], "style_files": ["missing-guide.md"]}}""")
+
+POLISH_TEXT = """## The text
+
+> The system arrives final, at once,
+> on one record.
+
+Money moves in layers. The layers cost money, and the layers hide money. Nobody likes the layers.
+
+A grant cannot carry its purpose. It is paid and then it is gone.
+
+The last paragraph is fine as it is.
+"""
+
+
+class PolishTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.panel = self.dir / "panel.md"
+        self.panel.write_text(POLISH_PANEL, encoding="utf-8")
+        self.source = self.dir / "draft.md"
+        self.source.write_text(POLISH_TEXT, encoding="utf-8")
+        self.run_dir = self.dir / "run"
+        run("freeze", "--text", self.source, "--run-dir", self.run_dir, "--from-heading", "## The text")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, name, value):
+        (self.run_dir / name).write_text(json.dumps(value), encoding="utf-8")
+
+    def load(self, name):
+        return json.loads((self.run_dir / name).read_text(encoding="utf-8"))
+
+    def test_polish_settings_are_filled_in_and_checked(self):
+        polish = json.loads(run("config", "--panel", self.panel).stdout)["polish"]
+        self.assertEqual(polish["reader"], "reader")
+        self.assertEqual(polish["editor"], {"model": "claude", "effort": "high"})
+        self.assertEqual(polish["judge"]["model"], "opus")
+        self.assertEqual(polish["style_files"], [])
+        self.assertEqual(len(polish["style_files_missing"]), 1)
+        self.panel.write_text(POLISH_PANEL.replace('"judge": {"model": "opus"}', '"judge": {"model": "gemini"}'), encoding="utf-8")
+        self.assertNotEqual(run("config", "--panel", self.panel, ok=False).returncode, 0)
+
+    def test_style_lists_repeated_phrases(self):
+        self.source.write_text("One for one, it converts. It is held one for one.\n\nIt is of the the of. "
+                               "People swap it one for one, as they choose, whenever they like, at any bank branch.\n", encoding="utf-8")
+        run("freeze", "--text", self.source, "--run-dir", self.run_dir, "--force")
+        run("style", "--run-dir", self.run_dir, "--min-repeats", "3", "--long", "10")
+        style = self.load("style.json")
+        self.assertEqual(style["repeated_phrases"], [{"phrase": "one for one", "times": 3}])
+        self.assertTrue(all(row["words"] > 10 for row in style["long_sentences"]))
+
+    def test_marker_prompt_and_mark_args_split_by_model(self):
+        out = run("marker-prompt", "--panel", self.panel, "--run-dir", self.run_dir, "--marker", "two")
+        prompt = Path(out.stdout.strip()).read_text(encoding="utf-8")
+        self.assertIn("Your seat: A reader.", prompt)
+        self.assertIn("Nobody likes the layers.", prompt)
+        self.assertIn("--model gemini-4-neon --effort high", out.stderr)
+        done = run("args", "--panel", self.panel, "--run-dir", self.run_dir, "--mode", "mark")
+        args = json.loads(done.stdout)
+        self.assertEqual([m["name"] for m in args["markers"]], ["one"])
+        self.assertEqual(args["seat"]["name"], "reader")
+        self.assertIn("marker two runs on gemini-4-neon", done.stderr)
+
+    def polish_through_edits(self):
+        self.write("marks.json", {"markers": [
+            {"name": "one", "result": {"marks": [
+                {"quote": "arrives final, at once, on one record", "kind": "odd wording", "tripped": "stiff"},
+                {"quote": "A grant cannot carry its purpose.", "kind": "odd wording", "tripped": "abstract"},
+                {"quote": "this sentence is not in the text", "kind": "read twice", "tripped": "invented"}]}},
+            {"name": "two", "result": {"marks": [
+                {"quote": "The system arrives final", "kind": "read twice", "tripped": "what is final"}]}}]})
+        run("marks", "--run-dir", self.run_dir)
+        self.write("edits.json", {"edits": [
+            {"quote": "The system arrives final, at once, on one record.", "replacement": "The system settles at once, on one record.", "reason": "stiff", "marks": ["m01"]},
+            {"quote": "A grant cannot carry its purpose.", "replacement": "A grant cannot be tied to its purpose.", "reason": "abstract", "marks": ["m02"]},
+            {"quote": "Nobody likes the layers.", "replacement": "The layers are unpopular and illegal.", "reason": "variety", "marks": []},
+            {"quote": "the layers", "replacement": "the steps", "reason": "repeats", "marks": []},
+            {"quote": "A sentence that is not there.", "replacement": "Something.", "reason": "none", "marks": []},
+            {"quote": "carry its purpose. It is paid", "replacement": "carry a purpose. It is paid", "reason": "overlap", "marks": []}],
+            "left_alone": []})
+        return run("edits", "--run-dir", self.run_dir)
+
+    def test_marks_are_checked_and_grouped_by_sentence(self):
+        self.polish_through_edits()
+        merged = self.load("marks-merged.json")
+        self.assertEqual(len(merged["marks"]), 2)
+        self.assertEqual(merged["marks"][0]["marked_by"], ["one", "two"])
+        self.assertEqual(merged["marks"][0]["sentence"], "The system arrives final, at once, on one record.")
+        self.assertEqual(len(merged["dropped"]), 1)
+
+    def test_edits_are_checked_tested_blind_and_applied_only_when_they_win(self):
+        self.polish_through_edits()
+        checked = {row["id"]: row["status"] for row in self.load("edits-checked.json")}
+        self.assertEqual(checked, {"01": "ready", "02": "ready", "03": "ready", "04": "quote occurs more than once",
+                                   "05": "quote not found", "06": "overlaps an earlier edit"})
+        pairs, key = self.load("pairs.json"), self.load("key.json")
+        self.assertEqual([p["id"] for p in pairs], ["01", "02", "03"])
+        first = pairs[0]
+        new_side = first["a"] if key["01"]["new"] == "A" else first["b"]
+        self.assertEqual(new_side, "The system settles at once, on one record.")
+        self.assertNotIn("\n", first["a"] + first["b"])
+        self.assertNotIn("context", first)
+        self.assertEqual(pairs[2]["context"], "The system arrives final, at once, on one record.")
+        args = json.loads(run("args", "--panel", self.panel, "--run-dir", self.run_dir, "--mode", "compare").stdout)
+        self.assertEqual((args["seat"]["name"], args["seat"]["model"]), ("reader", "opus"))
+        self.assertEqual(sorted(args["pairs"][0]), ["a", "b", "id"])
+        self.write("verdicts.json", {"verdicts": [
+            {"id": "01", "pick": key["01"]["new"], "why": "plainer", "meaning_differs": False, "meaning_note": ""},
+            {"id": "02", "pick": "no difference", "why": "same", "meaning_differs": False, "meaning_note": ""},
+            {"id": "03", "pick": key["03"]["new"], "why": "livelier", "meaning_differs": True, "meaning_note": "adds a claim of illegality"}]})
+        run("unblind", "--run-dir", self.run_dir)
+        run("polished", "--run-dir", self.run_dir)
+        summary = self.load("polished.json")
+        self.assertEqual(summary["kept"], ["01"])
+        self.assertEqual(summary["reverted"], ["02"])
+        self.assertEqual(summary["held_for_the_owner"][0]["id"], "03")
+        polished = (self.run_dir / "polished.md").read_text(encoding="utf-8")
+        self.assertIn("The system settles at once, on one record.", polished)
+        self.assertIn("A grant cannot carry its purpose.", polished)
+        self.assertIn("Nobody likes the layers.", polished)
+        self.assertEqual((self.run_dir / "text.md").read_text(encoding="utf-8").count("arrives final"), 1)
+        self.assertTrue(polished.startswith("> The system settles at once, on one record.\n"))
+
+    def test_two_winning_edits_in_one_paragraph_are_both_applied(self):
+        self.write("edits.json", {"edits": [
+            {"quote": "Money moves in layers.", "replacement": "Money moves through layers.", "reason": "", "marks": []},
+            {"quote": "Nobody likes the layers.", "replacement": "Nobody likes them.", "reason": "", "marks": []}]})
+        run("edits", "--run-dir", self.run_dir)
+        key = self.load("key.json")
+        self.write("verdicts.json", {"verdicts": [
+            {"id": i, "pick": key[i]["new"], "why": "", "meaning_differs": False, "meaning_note": ""} for i in ("01", "02")]})
+        run("unblind", "--run-dir", self.run_dir)
+        run("polished", "--run-dir", self.run_dir)
+        polished = (self.run_dir / "polished.md").read_text(encoding="utf-8")
+        self.assertIn("Money moves through layers. The layers cost money, and the layers hide money. Nobody likes them.\n\nA grant cannot carry its purpose.", polished)
+        self.assertTrue(polished.rstrip().endswith("The last paragraph is fine as it is."))
+
+    def test_review_args_carry_only_claude_seats(self):
+        done = run("args", "--panel", self.panel, "--run-dir", self.run_dir, "--mode", "review")
+        args = json.loads(done.stdout)
+        self.assertEqual([s["name"] for s in args["seats"]], ["reader", "second"])
+        self.assertIn("seat other runs on gemini-4-carbon", done.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

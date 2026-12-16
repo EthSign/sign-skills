@@ -1,11 +1,12 @@
 # Writing Panel
 
-Writing Panel is a Claude Code skill that reviews a piece of writing with a
-small panel of AI readers. It starts from the purpose of the piece, gives no
-scores, and never edits. The authoritative agent instructions are in
+Writing Panel is a Claude Code skill that reviews a piece of writing, and then
+polishes its language, with a small panel of AI readers. It starts from the
+purpose of the piece, gives no scores, tests every proposed edit blind, and
+never changes the document itself. The authoritative agent instructions are in
 [`SKILL.md`](SKILL.md). Release history is in [`CHANGELOG.md`](CHANGELOG.md).
 
-It was built after two failures of free-form AI review panels on a long white
+It was built after three failures of free-form AI review panels on a long white
 paper:
 
 - **The panels judged the text and never the purpose.** Six-seat panels scored
@@ -13,6 +14,8 @@ paper:
   who is this for, what do I gain, why does this page exist.
 - **The score became the target.** Each round rewrote the text toward whatever
   raised the number, and the writing got stranger as the score rose.
+- **The language was left to the owner.** Text that passed review still had
+  sentences a person had to read twice, and a person fixed them by hand.
 
 ## How it works
 
@@ -21,6 +24,7 @@ paper:
 | Setup | You and Claude write the document's panel file, starting with a half-page purpose page | 0 |
 | Review | Three or four cold readers and one rule checker read a frozen copy of the text, once | 4 or 5 |
 | Compare | After an edit, one fresh reader sees old and new wording unlabelled and picks one, or says "no difference" | 1 |
+| Polish | Once the content is settled: two or three readers mark where the reading stumbled, one editor proposes wording, and one fresh reader judges each edit blind | 4 or 5 |
 | Learn | A human reader's point that the panel missed becomes a question every later run asks | 0 |
 
 The rules it holds to:
@@ -41,9 +45,19 @@ The rules it holds to:
    goes back.
 7. **People outrank the panel.** What a human catches is added to the panel
    file.
+8. **Content before language.** The language stage runs only after the owner
+   calls the content settled, and its edits may not change what the text says.
+   An edit that does not win its blind read, or that the judge says changes
+   the meaning, is not applied.
 
-Word counts, term checks, the check that every quoted sentence really is in the
-text, and the blind pairing of old and new wording are done by
+The stages run in order: set up the purpose page, draft, review, revise,
+polish. Drafting and revising are ordinary writing by the owner or by Claude
+in the session; the skill does not draft. The polish writes a polished copy
+beside the report, and the owner decides what goes into the document.
+
+Word counts, term checks, repeated phrases, the check that every quoted
+sentence really is in the text, the blind pairing of old and new wording and
+the applying of the edits that won are done by
 [`scripts/panel.py`](scripts/panel.py) and use no model.
 
 ## Why three or four readers
@@ -104,4 +118,7 @@ only; see the changelog for what has and has not been verified.
 - A say-back can be satisfied by repeating the message in every paragraph. The
   blind comparison and the word count are there to catch that, and the owner's
   own reading is the last check.
-- The skill reviews. It does not draft or rewrite.
+- The skill reviews and polishes. It does not draft, and it does not write
+  into the document.
+- An AI judge can prefer prose that only sounds smooth. The polish report shows
+  every kept edit as before and after so that the owner can overrule it.

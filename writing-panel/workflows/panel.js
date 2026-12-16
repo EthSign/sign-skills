@@ -1,10 +1,12 @@
 export const meta = {
   name: 'writing-panel',
-  description: 'Cold readers and a rule checker review one frozen text, or one fresh reader compares old and new wording blind',
-  whenToUse: 'Run by the writing-panel skill. Review mode: one agent per seat plus one rule checker. Compare mode: one agent.',
+  description: 'Review a frozen text with cold readers and a rule checker, mark and edit its language, or compare old and new wording blind',
+  whenToUse: 'Run by the writing-panel skill. Modes: review (one agent per seat plus a rule checker), mark (one agent per language marker), edit (one language editor), compare (one fresh reader).',
   phases: [
-    { title: 'Read', detail: 'one cold reader per seat' },
-    { title: 'Check', detail: 'one rule checker' },
+    { title: 'Read', detail: 'review: one cold reader per seat' },
+    { title: 'Check', detail: 'review: one rule checker' },
+    { title: 'Mark', detail: 'polish: readers mark where the reading stumbled' },
+    { title: 'Edit', detail: 'polish: one language editor proposes wording' },
     { title: 'Compare', detail: 'one fresh reader, blind old against new' },
   ],
 }
@@ -179,11 +181,114 @@ For each pair below, version A and version B are two wordings of the same passag
 
 Do not prefer a version because it is longer, more careful, more hedged or more polished. Prefer the one that is plainer and that you would trust. Say separately whether the two versions mean different things.
 
-Where a version reads "(this passage is absent)", the choice is between having the other version's passage and not having it. The context line, when present, is the passage just before, and is the same in both.
+Where a version reads "(this passage is absent)", the choice is between having the other version's passage and not having it. The context line, when present, is the passage just before, and is the same in both. Where the two versions are one paragraph that differs in a single place, read each paragraph through and judge how it reads across that place.
 
 ${pairs.map((p) => `### Pair ${p.id}${p.context ? `\nContext (same in both): ${p.context}` : ''}\n\nVersion A:\n${p.a}\n\nVersion B:\n${p.b}`).join('\n\n')}
 
 Return one verdict per pair, with the pair's id exactly as given.`
+}
+
+// ---------------------------------------------------------------- polish
+
+const MARK_SCHEMA = {
+  type: 'object',
+  properties: {
+    read_smoothly: { type: 'boolean', description: 'True if the page as a whole read smoothly for this reader.' },
+    marks: {
+      type: 'array',
+      maxItems: 15,
+      items: {
+        type: 'object',
+        properties: {
+          quote: { type: 'string', description: 'The exact words from the text, a sentence or less, copied character for character.' },
+          kind: { type: 'string', enum: ['read twice', 'lost the thread', 'odd wording', 'repeats', 'could be plainer'] },
+          tripped: { type: 'string', description: 'What tripped you, in a few words. No replacement wording.' },
+        },
+        required: ['quote', 'kind', 'tripped'],
+      },
+    },
+  },
+  required: ['read_smoothly', 'marks'],
+}
+
+// Keep in step with MARK_PROMPT in scripts/panel.py.
+function markPrompt() {
+  return `You are reading one document as one particular reader. This time the only question is how it reads, not whether you agree with it.
+
+${seatBlock(A.seat || { who: 'a careful general reader' })}
+
+Read the file at ${A.text_path} once, at that reader's pace. Read nothing else.
+
+Mark every place where the reading did not go smoothly:
+- a sentence you had to read twice ("read twice")
+- a place where you lost the thread between one sentence or paragraph and the next ("lost the thread")
+- wording that sounds odd, stiff or machine-written ("odd wording")
+- a word or phrase repeated until you noticed it ("repeats")
+- a sentence that could say the same thing more plainly ("could be plainer")
+
+For each mark give the exact words quoted from the text (a sentence or less), the label, and in a few words what tripped you. Up to fifteen marks, worst first. Your quotes are checked against the file by a script, and a quote that is not there is thrown out.
+
+Do not propose new wording. Do not comment on the content, the claims or what is missing. Do not give a score. A long sentence that reads well is not a fault. If the page read smoothly, say so and return few marks.`
+}
+
+const EDIT_SCHEMA = {
+  type: 'object',
+  properties: {
+    edits: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          quote: { type: 'string', description: 'The passage to replace: one or more whole sentences, copied character for character from the file, occurring only once in it.' },
+          replacement: { type: 'string', description: 'The new wording for exactly that passage.' },
+          reason: { type: 'string', description: 'What stumble this fixes, in one sentence.' },
+          marks: { type: 'array', items: { type: 'string' }, description: 'Ids of the marks this edit answers, or an empty list for a style-rule fix.' },
+        },
+        required: ['quote', 'replacement', 'reason', 'marks'],
+      },
+    },
+    left_alone: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { mark: { type: 'string' }, why: { type: 'string' } },
+        required: ['mark', 'why'],
+      },
+    },
+  },
+  required: ['edits', 'left_alone'],
+}
+
+function editPrompt() {
+  const rules = list(A.style_rules)
+  const files = list(A.style_files)
+  const marks = list(A.marks)
+  const repeated = list(A.repeated_phrases)
+  const long = list(A.long_sentences)
+  const max = A.max_edits || 25
+  return `You are the language editor for one document. What it says is settled: its claims, its order, its figures, its sources and its terms are not yours to change. Your job is how it reads.
+
+The text is the file at ${A.text_path}. The document's panel file, with its purpose page, is at ${A.panel_path}; read it to know who the reader is.
+${files.length ? `Read these style guides and follow them: ${files.join(', ')}.` : ''}
+${rules.length ? `House style rules, which win over the style guides where they differ:\n${rules.map((r) => `- ${r}`).join('\n')}` : ''}
+
+Readers marked the sentences below as places where the reading stumbled. "marked_by" lists the readers; a sentence marked by more than one deserves most care.
+${marks.length ? JSON.stringify(marks, null, 1) : '(No marks were passed.)'}
+${repeated.length ? `\nA script found these phrases repeated. Repeating the name of a thing is correct; repeating a turn of phrase is worth a look.\n${repeated.map((r) => `- ${r.times}x "${r.phrase}"`).join('\n')}` : ''}
+${long.length ? `\nThe longest sentences, for you to check that each holds together. Length alone is not a fault.\n${long.map((l) => `- (${l.words} words) ${l.text}`).join('\n')}` : ''}
+
+For each mark, decide whether a change of wording would fix it. If yes, propose one edit. If the mark is really about content, or the sentence is fine, leave it and say why in left_alone.
+
+Rules for an edit:
+- The meaning does not change. Every fact, figure, qualifier and citation in the passage survives, and nothing is added: no new claim, example, emphasis or hedge.
+- Make the smallest change that fixes the stumble. Keep the writer's voice. Keep the names of things exactly as the text has them; a term does not get a synonym.
+- Do not shorten a sentence only because it is long, and do not split a sentence that reads well.
+- Do not add linking words to make the prose sound smoother. Fix the order of the ideas instead.
+- "quote" is the exact passage you are replacing, whole sentences, copied from the file and occurring only once. Edits must not overlap.
+- You may propose an edit no reader marked only where a listed style rule is plainly broken.
+- At most ${max} edits. Fewer is better.
+
+Every edit you propose is then tested blind: a fresh reader sees the paragraph with and without it, unlabelled, and an edit that does not win is thrown away. Propose only edits you expect that reader to prefer.`
 }
 
 // ------------------------------------------------------------------- run
@@ -200,7 +305,25 @@ if (A.mode === 'compare') {
   return { mode: 'compare', verdicts: out ? out.verdicts : null }
 }
 
-if (A.mode !== 'review') throw new Error('args.mode must be "review" or "compare"')
+if (A.mode === 'mark') {
+  if (!A.text_path) throw new Error('args.text_path is required')
+  const markers = list(A.markers)
+  if (!markers.length) return { mode: 'mark', markers: [], note: 'No Claude markers were passed.' }
+  const marked = await parallel(markers.map((m) => () =>
+    agent(markPrompt(), { label: `marker:${m.name}`, phase: 'Mark', schema: MARK_SCHEMA, model: tierOf(m), effort: m.effort || 'high' })
+      .then((r) => ({ name: m.name, model: tierOf(m) || 'session model', result: r }))))
+  return { mode: 'mark', markers: marked.map((r, i) => r || { name: markers[i].name, model: tierOf(markers[i]) || 'session model', result: null }) }
+}
+
+if (A.mode === 'edit') {
+  if (!A.text_path) throw new Error('args.text_path is required')
+  const editor = A.editor || {}
+  phase('Edit')
+  const out = await agent(editPrompt(), { label: 'language-editor', phase: 'Edit', schema: EDIT_SCHEMA, model: tierOf(editor), effort: editor.effort || 'high' })
+  return { mode: 'edit', edits: out ? out.edits : null, left_alone: out ? out.left_alone : [] }
+}
+
+if (A.mode !== 'review') throw new Error('args.mode must be "review", "mark", "edit" or "compare"')
 if (!A.text_path) throw new Error('args.text_path is required')
 const seats = list(A.seats)
 if (!seats.length) throw new Error('args.seats is empty: nothing would read the text')

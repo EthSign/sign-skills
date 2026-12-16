@@ -5,6 +5,15 @@ Mark each line of the purpose page **Settled** (and say where it was decided)
 or **Proposed** (a suggestion nobody has agreed). No review runs while a line
 the readers depend on is still Proposed.
 
+## 0. Where this document stands
+
+The stages run in order, and the skill reads these three lines to know what
+may run. Each is filled by the owner's word, with the date.
+
+- **Purpose page agreed:** no.
+- **Content settled:** no. Until this says yes, the language stage does not run.
+- **Language polished:** no.
+
 ## 1. Purpose page
 
 Keep this to about half a page. It is for the owner and the moderator. Readers
@@ -52,6 +61,15 @@ easily. `effort` is optional and defaults to `high` for every seat; raise or
 lower it for one seat only with a reason.
 Paths in `rule_files` are relative to this file.
 
+`polish` is for the language stage, which runs after the content is settled.
+`reader` is the seat the markers and the judge read as, usually the main
+reader. `markers` are two or three readers on different models who mark where
+the reading stumbled; each takes `model`, `variant` and `effort` like a seat.
+`editor` proposes wording and `judge` compares each edit blind; both run on a
+Claude model, and should not be the same one where you can avoid it.
+`style_rules` are the house rules for prose, one sentence each. `style_files`
+are style guides the editor reads, relative to this file or absolute.
+
 ```json
 {
   "document": "<document name>",
@@ -84,6 +102,20 @@ Paths in `rule_files` are relative to this file.
     {"term": "<word>", "rule": "<where it may and may not appear>"}
   ],
   "rule_files": [],
-  "word_limit": null
+  "word_limit": null,
+  "polish": {
+    "reader": "main-reader",
+    "markers": [
+      {"name": "first", "model": "claude"},
+      {"name": "second", "model": "opus"}
+    ],
+    "editor": {"model": "claude"},
+    "judge": {"model": "opus"},
+    "style_rules": [
+      "<a rule for the prose, for example: a long sentence that reads well is not shortened>"
+    ],
+    "style_files": [],
+    "max_edits": 25
+  }
 }
 ```
