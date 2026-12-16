@@ -10,7 +10,8 @@ First version.
 - `scripts/panel.py`: `config`, `freeze`, `checks`, `reader-prompt`, `quotes`, `pairs` and `unblind`.
 - `workflows/panel.js`: the review workflow (one cold reader per seat and one rule checker) and the compare workflow (one reader, blind).
 - `assets/panel-template.md`: the panel file a document starts from.
-- A seat's `model` may be `claude` (the session's model), a pinned Claude model (`fable`, `opus`, `sonnet`, `haiku`), or `gemini` or `codex` through the delegator skills.
+- A seat's `model` may be `claude` (the session's model), a pinned Claude model (`fable`, `opus`, `sonnet`, `haiku`), or `gemini` or `codex` through the delegator skills, with `variant` naming the Gemini or Codex model.
+- A seat's `effort` defaults to `high` and is set by the workflow, not inherited from the session.
 
 ### Verified
 

@@ -40,12 +40,16 @@ add the question or rule that would have caught it to the settings block.
 
 ## 5. Settings
 
-One JSON block, read by the skill's script. Three seats is the design: the main
-reader, the main reader again on a second model where one is available, and
-the reader most likely to object. `model` is `claude` (the model of the
+One JSON block, read by the skill's script. Three or four seats is the design: the
+main reader, the same side again on other models, and the reader most likely
+to object. `model` is `claude` (the model of the
 session that runs the panel), a Claude model pinned by name (`fable`, `opus`,
-`sonnet`, `haiku`), or `gemini` or `codex` through the delegator skills. Give
-the seats different models where you can: readers on one model agree too easily.
+`sonnet`, `haiku`), or `gemini` or `codex` through the delegator skills. For a
+Gemini or Codex seat, `variant` names the model to ask for (for example
+`gemini-4-neon` or `gemini-4-carbon`); leave it out for the delegator's default.
+Give the seats different models where you can: readers on one model agree too
+easily. `effort` is optional and defaults to `high` for every seat; raise or
+lower it for one seat only with a reason.
 Paths in `rule_files` are relative to this file.
 
 ```json

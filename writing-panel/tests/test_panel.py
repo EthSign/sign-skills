@@ -15,7 +15,7 @@ PANEL = """# Panel file
 {"document": "Test", "seats": [
   {"name": "reader", "who": "A reader."},
   {"name": "second", "who": "Another reader.", "model": "opus"},
-  {"name": "other", "who": "A third.", "model": "gemini"}],
+  {"name": "other", "who": "A third.", "model": "gemini", "variant": "gemini-4-carbon", "effort": "xhigh"}],
  "terms": [{"term": "widget", "rule": "never in a heading"}],
  "extra_questions": ["Which sentence did you read twice?"], "word_limit": 20}
 ```
@@ -65,7 +65,12 @@ class PanelTest(unittest.TestCase):
     def test_config_defaults_and_rejects_unknown_model(self):
         config = json.loads(run("config", "--panel", self.panel).stdout)
         self.assertEqual([s["model"] for s in config["seats"]], ["claude", "opus", "gemini"])
+        self.assertEqual([s["effort"] for s in config["seats"]], ["high", "high", "xhigh"])
+        self.assertEqual(config["seats"][2]["variant"], "gemini-4-carbon")
         self.assertEqual(config["rules"], [])
+        for bad in ('"effort": "max"}],', '"effort": "extreme"}],'):
+            self.panel.write_text(PANEL.replace('"effort": "xhigh"}],', bad), encoding="utf-8")
+            self.assertNotEqual(run("config", "--panel", self.panel, ok=False).returncode, 0)
         self.panel.write_text(PANEL.replace('"opus"', '"gpt"'), encoding="utf-8")
         self.assertNotEqual(run("config", "--panel", self.panel, ok=False).returncode, 0)
 

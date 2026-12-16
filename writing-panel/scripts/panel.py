@@ -31,6 +31,10 @@ SEAT_KEYS = ("name", "who")
 CLAUDE_MODELS = ("claude", "fable", "opus", "sonnet", "haiku")
 OTHER_MODELS = ("gemini", "codex")
 MODELS = CLAUDE_MODELS + OTHER_MODELS
+# How hard a seat thinks. Every seat defaults to "high": enough to read with care, and the
+# same on every run whatever effort the session happens to be set to.
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+DEFAULT_EFFORT = "high"
 
 
 def fail(message: str) -> "NoReturn":  # type: ignore[name-defined]
@@ -70,6 +74,13 @@ def load_config(panel_path: Path) -> dict:
         seat.setdefault("model", "claude")
         if seat["model"] not in MODELS:
             fail(f"seat {seat['name']}: model must be one of {', '.join(MODELS)}")
+        seat.setdefault("effort", DEFAULT_EFFORT)
+        if seat["effort"] not in EFFORTS:
+            fail(f"seat {seat['name']}: effort must be one of {', '.join(EFFORTS)}")
+        if seat["effort"] == "max" and seat["model"] in OTHER_MODELS:
+            fail(f"seat {seat['name']}: effort \"max\" is for Claude seats; the delegators stop at xhigh")
+        if seat.get("variant") and seat["model"] in CLAUDE_MODELS:
+            fail(f"seat {seat['name']}: \"variant\" names a Gemini or Codex model; pin a Claude model with \"model\"")
         if seat["name"] in names:
             fail(f"two seats are named {seat['name']}")
         names.add(seat["name"])
@@ -235,6 +246,9 @@ def cmd_reader_prompt(args: argparse.Namespace) -> None:
     out = run_dir / f"reader-prompt-{seat['name']}.md"
     out.write_text(prompt, encoding="utf-8")
     print(out)
+    if seat["model"] in OTHER_MODELS:
+        flags = (f"--model {seat['variant']} " if seat.get("variant") else "") + f"--effort {seat['effort']}"
+        print(f"delegator: {seat['model']}-delegator, plan mode, --prompt-file {out} {flags}", file=sys.stderr)
 
 
 # ------------------------------------------------------------------ quotes

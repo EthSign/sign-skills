@@ -188,10 +188,15 @@ Return one verdict per pair, with the pair's id exactly as given.`
 
 // ------------------------------------------------------------------- run
 
+// A seat's model is "claude" (the session's model) or a Claude tier pinned in the panel file.
+const TIERS = ['fable', 'opus', 'sonnet', 'haiku']
+const tierOf = (seat) => (TIERS.includes(seat.model) ? seat.model : undefined)
+
 if (A.mode === 'compare') {
   if (!list(A.pairs).length) return { mode: 'compare', verdicts: [], note: 'No pairs were passed.' }
   phase('Compare')
-  const out = await agent(comparePrompt(), { label: 'compare', phase: 'Compare', schema: COMPARE_SCHEMA })
+  const seat = A.seat || {}
+  const out = await agent(comparePrompt(), { label: 'compare', phase: 'Compare', schema: COMPARE_SCHEMA, model: TIERS.includes(seat.model) ? seat.model : undefined, effort: seat.effort || 'high' })
   return { mode: 'compare', verdicts: out ? out.verdicts : null }
 }
 
@@ -199,15 +204,13 @@ if (A.mode !== 'review') throw new Error('args.mode must be "review" or "compare
 if (!A.text_path) throw new Error('args.text_path is required')
 const seats = list(A.seats)
 if (!seats.length) throw new Error('args.seats is empty: nothing would read the text')
-if (seats.length > 4) log(`Running ${seats.length} readers; the panel is designed for three.`)
+if (seats.length > 4) log(`Running ${seats.length} Claude readers; the panel is designed for three or four readers in all.`)
 
-// A seat's model is "claude" (the session's model) or a Claude tier pinned in the panel file.
-const TIERS = ['fable', 'opus', 'sonnet', 'haiku']
-const tierOf = (seat) => (TIERS.includes(seat.model) ? seat.model : undefined)
 const jobs = seats.map((seat) => () =>
-  agent(readerPrompt(seat), { label: `reader:${seat.name}`, phase: 'Read', schema: READER_SCHEMA, model: tierOf(seat) })
+  agent(readerPrompt(seat), { label: `reader:${seat.name}`, phase: 'Read', schema: READER_SCHEMA, model: tierOf(seat), effort: seat.effort || 'high' })
     .then((r) => ({ seat: seat.name, model: tierOf(seat) || 'session model', result: r })))
-jobs.push(() => agent(checkerPrompt(), { label: 'rule-checker', phase: 'Check', schema: CHECK_SCHEMA }))
+// Effort is pinned so a run does not depend on the effort the session happens to be set to.
+jobs.push(() => agent(checkerPrompt(), { label: 'rule-checker', phase: 'Check', schema: CHECK_SCHEMA, effort: 'high' }))
 
 const done = await parallel(jobs)
 const readers = done.slice(0, seats.length).map((r, i) => r || { seat: seats[i].name, model: tierOf(seats[i]) || 'session model', result: null })

@@ -21,8 +21,8 @@ So this panel starts from an agreed purpose page, asks readers what came across 
 5. **The panel never edits and never starts another round.** It reports once. Editing is separate work, and a second review happens only when the owner asks.
 6. **Edits are tested blind.** After an edit, a fresh reader sees old and new wording unlabelled and picks one or says "no difference". An edit that does not win goes back.
 7. **Human readers outrank the panel.** When a person catches what the panel missed, add it to the panel file so every later run asks about it.
-8. **Differences beat headcount.** Readers on one model share blind spots, so a fourth reader of the same kind mostly repeats the first. Spend seats on a different model and a different stake before adding a reader. A shared finding is worth most when the two readers who raised it ran on different models.
-9. **Stay small.** Three readers and one rule checker for a page. Word counts, term checks and quote checks are done by script and cost no tokens.
+8. **Differences beat headcount.** Readers on one model share blind spots, so a fourth reader of the same kind mostly repeats the first. Add a reader only when it brings a different model and a different stake. A shared finding is worth most when the two readers who raised it ran on different models.
+9. **Stay small.** Three or four readers and one rule checker for a page. Word counts, term checks and quote checks are done by script and cost no tokens.
 
 ## The panel file
 
@@ -64,12 +64,12 @@ The hard part is the main reader. One named kind of person, what they already be
     "seats": [...seats on a Claude model...], "extra_questions": [...],
     "rules": [...], "rule_files": [...], "terms": [...], "say_back": [...]}
    ```
-   Pass absolute paths. A seat whose model is `claude` runs on the session's model; `fable`, `opus`, `sonnet` or `haiku` pins that model for the seat. Invoking this skill is the user's request for this workflow. If the Workflow tool is not available, start one subagent per seat and one rule checker with the prompts built in `workflows/panel.js`, all in one message.
+   Pass absolute paths, and pass each seat as `config` printed it, with its `model` and `effort`. A seat whose model is `claude` runs on the session's model; `fable`, `opus`, `sonnet` or `haiku` pins that model for the seat. Every seat and the rule checker run at `high` effort unless the seat says otherwise, so a run does not depend on how the session happens to be set and the user has nothing to tune. Invoking this skill is the user's request for this workflow. If the Workflow tool is not available, start one subagent per seat and one rule checker with the prompts built in `workflows/panel.js`, all in one message.
 4. **Run any seat on another model yourself.** A seat with `"model": "gemini"` or `"codex"` goes through that delegator skill, once, while the workflow runs. Build its prompt, which carries the frozen text because the other model gets no file access:
    ```sh
    python3 SKILL_DIR/scripts/panel.py reader-prompt --panel PANEL.md --run-dir RUN_DIR --seat NAME
    ```
-   Pass the file it prints to the delegator as its prompt file, in the delegator's plan mode (no repository). Follow the delegator's own rules, including telling the user what will be sent and to which service. Put the answer into `results.json` as one more entry under `readers`, with `"model"` set to the model that answered and the same fields as the other readers. If the delegator is not installed or fails, say so in the report and do not substitute a Claude reader silently: the second model is there because it disagrees with the first.
+   Pass the file it prints to the delegator as its prompt file, in the delegator's plan mode (no repository), with the seat's `variant` as `--model` when it has one (for example `gemini-4-carbon`) and the seat's `effort` as `--effort`. Two Gemini seats are two separate delegator calls; start them together. Follow the delegator's own rules, including telling the user what will be sent and to which service. Put the answer into `results.json` as one more entry under `readers`, with `"model"` set to the model that answered and the same fields as the other readers. If the delegator is not installed or fails, say so in the report and do not substitute a Claude reader silently: the second model is there because it disagrees with the first.
 5. **Save and check the quotes.** Write the workflow's return value to `RUN_DIR/results.json`, then:
    ```sh
    python3 SKILL_DIR/scripts/panel.py quotes --run-dir RUN_DIR

@@ -19,7 +19,7 @@ paper:
 | Mode | What happens | Agents |
 | --- | --- | --- |
 | Setup | You and Claude write the document's panel file, starting with a half-page purpose page | 0 |
-| Review | Three cold readers and one rule checker read a frozen copy of the text, once | 4 |
+| Review | Three or four cold readers and one rule checker read a frozen copy of the text, once | 4 or 5 |
 | Compare | After an edit, one fresh reader sees old and new wording unlabelled and picks one, or says "no difference" | 1 |
 | Learn | A human reader's point that the panel missed becomes a question every later run asks | 0 |
 
@@ -46,15 +46,21 @@ Word counts, term checks, the check that every quoted sentence really is in the
 text, and the blind pairing of old and new wording are done by
 [`scripts/panel.py`](scripts/panel.py) and use no model.
 
-## Why three readers
+## Why three or four readers
 
 More readers of the same kind add little. Readers on one model share blind
 spots, so a fourth mostly repeats the first, and with many readers almost any
 remark is raised twice, which defeats rule 4. The seats are spent on
-differences: the main reader, the same side on a second model, and the reader
+differences: the main reader, the same side on other models, and the reader
 with most to lose. A panel file can pin a seat to `fable`, `opus`, `sonnet` or
-`haiku`, or send it to Gemini or Codex through the delegator skills, so that a
-shared finding was reached by two models. For a long document the panel runs
+`haiku`, or send it to a named Gemini or Codex model through the delegator
+skills (for example `gemini-4-neon` for one seat and `gemini-4-carbon` for
+another), so that a shared finding was reached by two models. A fourth reader
+earns its place only when it brings a model and a stake the other three lack.
+
+Every seat and the rule checker run at `high` thinking effort by default, set
+in the workflow and not inherited from the session, so two runs are comparable
+and there is nothing to tune. A seat can override it in the panel file. For a long document the panel runs
 chapter by chapter.
 
 ## The panel file
