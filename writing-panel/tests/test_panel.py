@@ -136,6 +136,18 @@ class PanelTest(unittest.TestCase):
         self.assertIn("old wording won: 2", out)
         self.assertEqual(out.count("revert"), 2)
 
+    def test_long_rewritten_paragraphs_are_paired_and_not_split(self):
+        long_a = "The state pays for this too. " + "Every bank and payment company keeps its own records, so money is passed along. " * 4
+        long_b = "Money kept on many private books is passed along. " + "Every bank and payment company keeps its own records, so money is passed along. " * 3
+        other_a = "Cash has always done a quiet job for the currency, and as it fades the guarantee fades with it. " * 3
+        other_b = "Banknotes are the only money the public holds that the central bank itself issues, and they are receding. " * 3
+        (self.dir / "o.md").write_text(f"Same first paragraph.\n\n{long_a}\n\n{other_a}\n\nSame last paragraph.\n", encoding="utf-8")
+        (self.dir / "n.md").write_text(f"Same first paragraph.\n\n{long_b}\n\n{other_b}\n\nSame last paragraph.\n", encoding="utf-8")
+        out = self.dir / "cmp2"
+        run("pairs", "--old", self.dir / "o.md", "--new", self.dir / "n.md", "--out", out)
+        key = json.loads((out / "key.json").read_text(encoding="utf-8"))
+        self.assertEqual([entry["kind"] for entry in key.values()], ["reworded", "reworded"])
+
     def test_reader_prompt_carries_seat_text_and_questions(self):
         path = Path(run("reader-prompt", "--panel", self.panel, "--run-dir", self.run_dir, "--seat", "other").stdout.strip())
         prompt = path.read_text(encoding="utf-8")

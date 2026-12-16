@@ -470,18 +470,24 @@ def cmd_pairs(args: argparse.Namespace) -> None:
         if tag == "equal":
             continue
         olds, news = old[i1:i2], new[j1:j2]
-        # Pair each old paragraph with the most similar unused new one, in order.
+        # Pair each old paragraph with the most similar unused new one, in order. A block with as
+        # many new paragraphs as old ones is paired in place: a paragraph rewritten from end to
+        # end is still the old and the new wording of one passage. autojunk is off because it
+        # throws out common letters in a long paragraph and makes like passages look unlike.
         match: dict[int, int] = {}
         next_free = 0
-        for a, old_para in enumerate(olds):
-            best, score = None, 0.5
-            for b in range(next_free, len(news)):
-                ratio = difflib.SequenceMatcher(None, normalise(old_para), normalise(news[b])).ratio()
-                if ratio > score:
-                    best, score = b, ratio
-            if best is not None:
-                match[a] = best
-                next_free = best + 1
+        if len(olds) == len(news):
+            match = {a: a for a in range(len(olds))}
+        else:
+            for a, old_para in enumerate(olds):
+                best, score = None, 0.5
+                for b in range(next_free, len(news)):
+                    ratio = difflib.SequenceMatcher(None, normalise(old_para), normalise(news[b]), autojunk=False).ratio()
+                    if ratio > score:
+                        best, score = b, ratio
+                if best is not None:
+                    match[a] = best
+                    next_free = best + 1
         context = old[i1 - 1] if i1 > 0 else ""
         b_done = 0
         for a, old_para in enumerate(olds):
