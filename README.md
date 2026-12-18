@@ -1,6 +1,6 @@
 # Sign Skills
 
-Reusable internal Codex and Claude Code skills for Sign projects.
+Reusable internal Codex, Claude Code, and Antigravity skills for Sign projects.
 
 ## Available skills
 
@@ -9,6 +9,7 @@ Reusable internal Codex and Claude Code skills for Sign projects.
 | [`architecture-diagram`](architecture-diagram/) | Creates polished dark-themed system, infrastructure, cloud, security, and network diagrams as self-contained HTML with inline SVG. |
 | [`claude-delegator`](claude-delegator/) | Asks an installed Claude Code CLI for an independent, read-only second opinion on bounded analysis or code review tasks. |
 | [`codex-delegator`](codex-delegator/) | Lets Claude Code ask the installed Codex CLI for an independent, read-only review of code changes or plans. |
+| [`gemini-agent-ladder`](gemini-agent-ladder/) | Antigravity-native Gemini 4 skill and plugin that adds Orchestrator-aware tiered subagent routing, context isolation, and clean-context verification. |
 | [`sign-slide-design`](sign-slide-design/) | Creates, redesigns, and reviews presentation decks against the official Sign deck design system. |
 
 Each skill is self-contained and includes a reader-facing `README.md`, an agent-facing `SKILL.md`, metadata, and any references, scripts, or approved assets needed to do the work faithfully. Import details and third-party licensing are recorded in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and in the affected skill directory.

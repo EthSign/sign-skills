@@ -18,3 +18,9 @@
 - New local implementation for Claude Code-to-Codex review delegation, following the recovery and scope conventions of the adjacent Claude Delegator skill.
 - The Python runner and tests are newly implemented, not a copied third-party bridge or SDK. No additional third-party runtime package or license grant is introduced.
 - Protocol and installation references are linked in [`codex-delegator/README.md`](codex-delegator/README.md).
+
+## Gemini Agent Ladder
+
+- New local Antigravity-native implementation inspired by Sign's `claude-agent-ladder` and `codex-agent-ladder` skills.
+- The subagent definitions, routing instructions, Python installer, and tests are newly implemented using only the Python standard library; no third-party runtime package or license grant is introduced.
+- Installation and validation details are documented in [`gemini-agent-ladder/README.md`](gemini-agent-ladder/README.md) and [`gemini-agent-ladder/references/installation.md`](gemini-agent-ladder/references/installation.md).

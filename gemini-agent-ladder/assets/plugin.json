@@ -1,0 +1,6 @@
+{
+  "name": "gemini-agent-ladder",
+  "displayName": "Gemini Agent Ladder",
+  "version": "1.0.0",
+  "description": "Antigravity-native tiered subagent routing, context isolation, and clean-context verification built for Gemini 4 and Orchestrator."
+}
