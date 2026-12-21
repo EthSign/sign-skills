@@ -25,7 +25,7 @@ paper:
 | Review | Four cold readers, one on each model of the lineup, and one rule checker read a frozen copy of the text, once | 5 |
 | Compare | After an edit, one fresh reader sees old and new wording unlabelled and picks one, or says "no difference" | 1 |
 | Polish | Once the content is settled: four readers mark where the reading stumbled, one editor proposes wording, and one fresh reader judges each edit blind | 6 |
-| Learn | A human reader's point that the panel missed becomes a question every later run asks | 0 |
+| Learn | A human reader's point that the panel missed becomes a question every later run asks, or a setting the script checks | 0 |
 
 The rules it holds to:
 
@@ -55,10 +55,17 @@ polish. Drafting and revising are ordinary writing by the owner or by Claude
 in the session; the skill does not draft. The polish writes a polished copy
 beside the report, and the owner decides what goes into the document.
 
-Word counts, term checks, repeated phrases, the check that every quoted
-sentence really is in the text, the blind pairing of old and new wording and
-the applying of the edits that won are done by
+Word counts, term checks, the spelling check, repeated phrases, the check that
+every quoted sentence really is in the text, the blind pairing of old and new
+wording and the applying of the edits that won are done by
 [`scripts/panel.py`](scripts/panel.py) and use no model.
+
+The spelling check is one line in the panel file: `"spelling": "american"` or
+`"british"`. Every run then lists the words spelled the other way and the
+dates written in the other order, marks the ones that may be a name or a
+title, and tells the language editor which spelling to write in. It was added
+after a colleague had to ask for one spelling on a page two AI editing passes
+had already been over.
 
 ## Why four readers on four models
 
@@ -89,7 +96,8 @@ chapter by chapter.
 Each document has one panel file in its own repository, for example
 `knowledge/<document>/panel.md`. It holds the purpose page, the house rules,
 the open points, a table of what people caught and the panel missed, and one
-JSON block with the seats and the checkable rules. Start from
+JSON block with the seats, the checkable rules, the spelling and the settings
+of the language stage. Start from
 [`assets/panel-template.md`](assets/panel-template.md). The skill itself holds
 nothing about any one document.
 
@@ -118,9 +126,9 @@ python3 -m unittest discover -s tests
 
 The tests cover the script, and check (where `node` is installed) that the
 answer schemas handed to a delegator match the workflow's. The workflow in
-[`workflows/panel.js`](workflows/panel.js) has run one real review; its other
-modes have run against stand-in agents only. See the changelog for what has and
-has not been verified.
+[`workflows/panel.js`](workflows/panel.js) has run real reviews and one whole
+language stage (mark, edit and compare) with readers on all four models. See
+the changelog for what that showed and for what has not been verified.
 
 ## Limits
 
@@ -131,5 +139,10 @@ has not been verified.
   own reading is the last check.
 - The skill reviews and polishes. It does not draft, and it does not write
   into the document.
-- An AI judge can prefer prose that only sounds smooth. The polish report shows
-  every kept edit as before and after so that the owner can overrule it.
+- An AI judge can prefer prose that only sounds smooth. In two trials it
+  preferred 30 of the editor's 33 edits and rejected none. The polish report
+  shows every kept edit as before and after so that the owner can overrule it.
+- Markers read at a reader's pace. They find sentences that have to be read
+  twice, and they miss a wrong linking word or a set phrase that is slightly
+  off. Those reach the page through the panel file's `style_rules`, which is
+  where a person's corrections should be written down.

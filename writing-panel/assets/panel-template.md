@@ -63,6 +63,13 @@ Keeping them here is the owner's standing yes, and the skill does not ask
 again before a run. Delete them for a text that must not leave the machine.
 Paths in `rule_files` are relative to this file.
 
+`spelling` is `"american"` or `"british"`: the spelling the document keeps
+to, which for a document in a family is the family's. The script then lists
+every word spelled the other way and every date written in the other order,
+on each run and at no cost. They are leads: a name, the title of a publication
+and a quotation keep their own spelling. Verbs in -ize count as American, so a
+text in Oxford spelling leaves this `null`, as does a text not in English.
+
 `polish` is for the language stage, which runs after the content is settled.
 `reader` is the seat the markers and the judge read as, usually the main
 reader. `markers` are four readers, one on each model of the lineup, who mark
@@ -122,6 +129,7 @@ are style guides the editor reads, relative to this file or absolute.
   ],
   "rule_files": [],
   "word_limit": null,
+  "spelling": null,
   "polish": {
     "reader": "main-reader",
     "markers": [

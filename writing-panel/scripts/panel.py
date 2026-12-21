@@ -4,7 +4,7 @@
 Subcommands:
   config         print the settings block of a panel file as JSON
   freeze         copy the text under review into a run folder, with its hash
-  checks         word count and term occurrences for the frozen text
+  checks         word count, term occurrences and spelling variety for the frozen text
   reader-prompt  write the prompt for a seat that runs on another model
   quotes         check that every quote in results.json is in the frozen text
   pairs          build blind old/new pairs for the compare mode
@@ -25,9 +25,11 @@ import argparse
 import difflib
 import hashlib
 import json
+import os
 import random
 import re
 import sys
+import tempfile
 import textwrap
 import unicodedata
 from pathlib import Path
@@ -46,6 +48,8 @@ LINEUP = (("fable", None), ("opus", None), ("gemini", "gemini-4-carbon"), ("gemi
 # same on every run whatever effort the session happens to be set to.
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 DEFAULT_EFFORT = "high"
+# The spelling a document keeps to. Optional in the panel file; "checks" lists what departs from it.
+SPELLINGS = ("american", "british")
 
 
 def fail(message: str) -> "NoReturn":  # type: ignore[name-defined]
@@ -89,6 +93,9 @@ def load_config(panel_path: Path) -> dict:
     for key in ("extra_questions", "rules", "rule_files", "terms", "say_back"):
         config.setdefault(key, [])
     config.setdefault("word_limit", None)
+    config.setdefault("spelling", None)
+    if config["spelling"] not in (None,) + SPELLINGS:
+        fail("\"spelling\" must be \"american\" or \"british\", or left out")
     base = panel_path.resolve().parent
     config["rule_files"] = [str((base / f).resolve()) if not Path(f).is_absolute() else f for f in config["rule_files"]]
     missing = [f for f in config["rule_files"] if not Path(f).exists()]
@@ -214,8 +221,14 @@ def cmd_freeze(args: argparse.Namespace) -> None:
     if not text.strip():
         fail("the text to freeze is empty")
     target.write_text(text, encoding="utf-8")
+    # The run folder sits in the document's repository and may be committed, so it does not
+    # record where on this machine the source was: a path from the run folder when the two are
+    # close, and otherwise the file's name.
+    where = os.path.relpath(source.resolve(), run_dir.resolve())
+    if where.split(os.sep).count("..") > 4:
+        where = source.name
     info = {
-        "source": str(source.resolve()),
+        "source": where,
         "from_heading": args.from_heading,
         "until_heading": args.until_heading,
         "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
@@ -230,6 +243,186 @@ def cmd_freeze(args: argparse.Namespace) -> None:
 
 def frozen(run_dir: Path) -> str:
     return read(run_dir / "text.md")
+
+
+# ---------------------------------------------------------------- spelling
+
+# British form -> American form, for words that differ by more than a regular ending.
+BRITISH_WORDS = {
+    "centre": "center", "centres": "centers", "centred": "centered", "centring": "centering",
+    "metre": "meter", "metres": "meters", "kilometre": "kilometer", "kilometres": "kilometers",
+    "litre": "liter", "litres": "liters", "fibre": "fiber", "fibres": "fibers",
+    "theatre": "theater", "theatres": "theaters",
+    "programme": "program", "programmes": "programs",
+    "cheque": "check", "cheques": "checks", "grey": "gray",
+    "licence": "license", "licences": "licenses", "defence": "defense", "defences": "defenses",
+    "offence": "offense", "offences": "offenses", "pretence": "pretense",
+    "analogue": "analog", "ageing": "aging", "judgement": "judgment", "judgements": "judgments",
+    "acknowledgement": "acknowledgment", "acknowledgements": "acknowledgments",
+    "whilst": "while", "amongst": "among", "learnt": "learned",
+    "enrol": "enroll", "enrols": "enrolls", "enrolment": "enrollment",
+    "fulfil": "fulfill", "fulfils": "fulfills", "fulfilment": "fulfillment",
+    "instalment": "installment", "instalments": "installments", "skilful": "skillful", "wilful": "willful",
+    "sceptic": "skeptic", "sceptics": "skeptics", "sceptical": "skeptical", "scepticism": "skepticism",
+    "mould": "mold", "aluminium": "aluminum", "manoeuvre": "maneuver", "manoeuvres": "maneuvers",
+    "artefact": "artifact", "artefacts": "artifacts", "storey": "story", "tyre": "tire", "tyres": "tires",
+    "kerb": "curb", "plough": "plow", "cosy": "cozy", "jewellery": "jewelry",
+    "counsellor": "counselor", "counsellors": "counselors", "marvellous": "marvelous",
+    "traveller": "traveler", "travellers": "travelers", "modeller": "modeler", "modellers": "modelers",
+}
+# American forms that a British text would spell differently. Words that British English also
+# uses in another sense (check, meter, license, practice, story, tire, curb) are left out.
+AMERICAN_WORDS = {
+    american: british for british, american in BRITISH_WORDS.items()
+    if american not in ("check", "checks", "meter", "meters", "license", "licenses", "while", "among",
+                        "learned", "story", "tire", "tires", "curb", "judgment", "judgments",
+                        "acknowledgment", "acknowledgments", "artifact", "artifacts", "mold")
+}
+# Stems spelled -our in British and -or in American, and the endings they take.
+OUR_STEMS = ("colour", "favour", "behaviour", "labour", "honour", "neighbour", "harbour", "endeavour",
+             "flavour", "humour", "rumour", "vigour", "rigour", "savour", "odour", "armour", "candour",
+             "clamour", "demeanour", "fervour", "parlour", "rancour", "saviour", "splendour", "tumour",
+             "valour", "vapour")
+OUR_ENDINGS = ("", "s", "ed", "ing", "able", "ably", "al", "ally", "ful", "less", "ite", "ites", "er", "ers",
+               "hood", "hoods", "ly", "y")
+# Verbs that double the l before an ending in British and not in American.
+L_STEMS = ("travel", "model", "label", "cancel", "channel", "fuel", "signal", "level", "total", "dial",
+           "tunnel", "pencil", "panel", "quarrel", "initial", "equal", "rival", "unravel", "funnel",
+           "counsel", "marshal", "marvel", "trial", "pedal")
+# Words that end in -ise in both spellings, so they say nothing about the variety.
+ISE_SHARED = set("""advise supervise revise comprise compromise exercise promise otherwise precise imprecise
+    concise enterprise franchise enfranchise disfranchise merchandise surprise devise disguise expertise
+    premise arise rise sunrise uprise raise praise appraise likewise noise poise treatise paradise demise
+    despise excise incise improvise televise chastise advertise apprise surmise guise anise cruise bruise
+    liaise reprise braise malaise mortise circumcise exorcise porpoise tortoise turquoise valise cerise
+    chemise marquise mayonnaise counterpoise equipoise kaise""".split())
+ISE_SHARED_ENDINGS = ("raise", "wise", "noise", "poise", "guise", "prise", "vertise", "franchise", "advise",
+                      "supervise", "revise", "devise", "televise", "improvise", "promise", "exercise",
+                      "merchandise", "precise", "concise", "excise", "incise", "despise", "chastise",
+                      "cruise", "bruise", "liaise", "premise", "demise")
+# Words that end in -ize in both spellings.
+IZE_SHARED = set("size resize downsize upsize oversize undersize outsize midsize supersize rightsize capsize prize seize maize baize assize".split())
+MONTHS = "January|February|March|April|May|June|July|August|September|October|November|December"
+VERB_FORM = re.compile(r"^(.{2,})(is|iz)(e|es|ed|ing|er|ers|ation|ations|ational)$")
+YS_FORM = re.compile(r"^(anal|paral|catal|hydrol|dial|electrol)y([sz])(e|ed|ing|er|ers)$")
+
+
+def spelling_of(word: str) -> tuple[str, str] | None:
+    """Say whether one lower-case word is a British or an American form, and give the other form."""
+    if word in BRITISH_WORDS:
+        return "british", BRITISH_WORDS[word]
+    if word in AMERICAN_WORDS:
+        return "american", AMERICAN_WORDS[word]
+    for stem in OUR_STEMS:
+        if word.startswith(stem) and word[len(stem):] in OUR_ENDINGS:
+            return "british", stem[:-3] + "or" + word[len(stem):]
+        short = stem[:-3] + "or"
+        if word.startswith(short) and word[len(short):] in OUR_ENDINGS:
+            return "american", stem + word[len(short):]
+    for stem in L_STEMS:
+        for ending in ("ed", "ing"):
+            if word == stem + "l" + ending:
+                return "british", stem + ending
+            if word == stem + ending:
+                return "american", stem + "l" + ending
+    match = YS_FORM.match(word)
+    if match:
+        stem, letter, ending = match.groups()
+        return ("british", f"{stem}yz{ending}") if letter == "s" else ("american", f"{stem}ys{ending}")
+    match = VERB_FORM.match(word)
+    if match:
+        stem, letter, ending = match.groups()
+        if letter == "is":
+            base = stem + "ise"
+            if base in ISE_SHARED or base.endswith(ISE_SHARED_ENDINGS):
+                return None
+            return "british", f"{stem}iz{ending}"
+        if stem + "ize" in IZE_SHARED:
+            return None
+        return "american", f"{stem}is{ending}"
+    return None
+
+
+def spelling_scan(text: str) -> dict:
+    """List the British and the American forms in a text, and how its dates are written.
+
+    These are leads. A name, the title of a publication and a quotation keep their own
+    spelling, and the script cannot tell them from the writer's own words, so each hit
+    says whether it is capitalised or set in italics.
+    """
+    found: dict[str, list[dict]] = {"british": [], "american": []}
+    dates: dict[str, list[dict]] = {"day_month_year": [], "month_day_year": []}
+    for number, line in enumerate(text.splitlines(), start=1):
+        italics = [m.span() for m in re.finditer(r"\*[^*\n]+\*|<i>.*?</i>|(?<![A-Za-z0-9])_[^_\n]+_(?![A-Za-z0-9])", line)]
+        heading = line.lstrip().startswith("#")
+        for match in re.finditer(r"[A-Za-z]+", line):
+            hit = spelling_of(match.group().lower())
+            if hit is None:
+                continue
+            variety, other = hit
+            found[variety].append({
+                "word": match.group(), "other_form": other, "line": number,
+                "capitalised": match.group()[0].isupper() and not heading,
+                "in_italics": any(a <= match.start() < b for a, b in italics),
+                "text": line.strip()[:200],
+            })
+        for match in re.finditer(r"(?i)\bper cent\b", line):
+            found["british"].append({"word": match.group(), "other_form": "percent", "line": number,
+                                     "capitalised": False, "in_italics": False, "text": line.strip()[:200]})
+        for match in re.finditer(rf"\b\d{{1,2}} (?:{MONTHS}) \d{{4}}\b", line):
+            dates["day_month_year"].append({"date": match.group(), "line": number})
+        for match in re.finditer(rf"\b(?:{MONTHS}) \d{{1,2}}, \d{{4}}\b", line):
+            dates["month_day_year"].append({"date": match.group(), "line": number})
+    return {"british": found["british"], "american": found["american"], "dates": dates}
+
+
+def spelling_summary(scan: dict, declared: str | None) -> list[str]:
+    """The lines "checks" prints about spelling, and the verdict it stores."""
+    def tally(hits: list[dict]) -> str:
+        counts: dict[str, int] = {}
+        for hit in hits:
+            counts[hit["word"].lower()] = counts.get(hit["word"].lower(), 0) + 1
+        return ", ".join(f"{word} ({count})" if count > 1 else word for word, count in sorted(counts.items()))
+
+    british, american = scan["british"], scan["american"]
+    dmy, mdy = scan["dates"]["day_month_year"], scan["dates"]["month_day_year"]
+    lines = []
+    if declared:
+        other = british if declared == "american" else american
+        other_name = "British" if declared == "american" else "American"
+        if other:
+            maybe = sum(1 for hit in other if hit["capitalised"] or hit["in_italics"])
+            lines.append(f"spelling: {declared} declared; {len(other)} {other_name} form(s) to check: {tally(other)}")
+            if maybe:
+                lines.append(f"  {maybe} of them capitalised or in italics: a name, a title or a quotation keeps its own spelling")
+            scan["verdict"] = "departs from the declared spelling"
+        else:
+            lines.append(f"spelling: {declared} declared; no {other_name} form found")
+            scan["verdict"] = "keeps to the declared spelling"
+        wrong_dates = dmy if declared == "american" else mdy
+        if wrong_dates:
+            style = "day-month-year" if declared == "american" else "month-day-year"
+            lines.append(f"dates: {len(wrong_dates)} written {style}: " + "; ".join(d["date"] for d in wrong_dates[:8]))
+    else:
+        # A name or a title keeps its own spelling, so only the writer's own words settle the variety.
+        own_british = [hit for hit in british if not (hit["capitalised"] or hit["in_italics"])]
+        own_american = [hit for hit in american if not (hit["capitalised"] or hit["in_italics"])]
+        if own_british and own_american:
+            lines.append(f"spelling: mixed. British: {tally(own_british)}. American: {tally(own_american)}. "
+                         "Settle one and set \"spelling\" in the panel file")
+            scan["verdict"] = "mixed"
+        elif own_british or own_american:
+            name = "British" if own_british else "American"
+            lines.append(f"spelling: reads as {name} ({tally(own_british or own_american)}); "
+                         "\"spelling\" is not set in the panel file, so nothing is checked against it")
+            scan["verdict"] = "one variety, not declared"
+        else:
+            lines.append("spelling: no British or American form found")
+            scan["verdict"] = "nothing to tell"
+    if not declared and dmy and mdy:
+        lines.append(f"dates: mixed, {len(dmy)} day-month-year and {len(mdy)} month-day-year")
+    scan["declared"] = declared
+    return lines
 
 
 def cmd_checks(args: argparse.Namespace) -> None:
@@ -259,6 +452,9 @@ def cmd_checks(args: argparse.Namespace) -> None:
         "over_limit": bool(limit and words > limit),
         "term_occurrences": occurrences,
     }
+    spelling = spelling_scan(text)
+    spelling_lines = spelling_summary(spelling, config["spelling"])
+    out["spelling"] = spelling
     (run_dir / "checks.json").write_text(json.dumps(out, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"words: {words}" + (f" (limit {limit}{', OVER' if out['over_limit'] else ''})" if limit else " (no limit set)"))
     if not config["terms"]:
@@ -269,6 +465,8 @@ def cmd_checks(args: argparse.Namespace) -> None:
         for hit in hits:
             where = "heading" if hit["in_heading"] else ("first paragraph" if hit["in_first_paragraph"] else "body")
             print(f"  line {hit['line']} ({where}): {hit['text'][:120]}")
+    for line in spelling_lines:
+        print(line)
 
 
 # ----------------------------------------------------------- reader prompt
@@ -395,7 +593,7 @@ def cmd_quotes(args: argparse.Namespace) -> None:
     sentences = []
     for paragraph in paragraphs(text):
         flat = re.sub(r"\s+", " ", re.sub(r"(?m)^[ \t]*>[ \t]?|[ \t]>[ \t]*$", "", paragraph))
-        sentences.extend(part for part in re.split(r"(?<=[.!?。！？])\s+", flat) if part.strip())
+        sentences.extend(part for part in re.split(SENTENCE_BREAK, flat) if part.strip())
     results_path = run_dir / "results.json"
     results = json.loads(read(results_path))
     tally = {"found": 0, "close": 0, "not found": 0, "empty": 0}
@@ -436,13 +634,26 @@ def paragraphs(text: str) -> list[str]:
     return [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
 
 
+def balanced_sides(rng: random.Random):
+    """Say, pair after pair, whether the new wording goes on side A.
+
+    A coin flip per pair can put the new wording on one side most of the time (4 of 19 in one
+    real run), and a reader who leans to one side would then decide the result. Here every four
+    pairs hold two of each, in an order drawn afresh.
+    """
+    while True:
+        block = [True, True, False, False]
+        rng.shuffle(block)
+        yield from block
+
+
 def cmd_pairs(args: argparse.Namespace) -> None:
     old_text, new_text = read(Path(args.old)), read(Path(args.new))
     old, new = paragraphs(old_text), paragraphs(new_text)
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     seed = args.seed if args.seed is not None else int(hashlib.sha256((old_text + "\0" + new_text).encode("utf-8")).hexdigest()[:12], 16)
-    rng = random.Random(seed)
+    sides = balanced_sides(random.Random(seed))
     absent = "(this passage is absent)"
     pairs, key = [], {}
     matcher = difflib.SequenceMatcher(None, [normalise(p) for p in old], [normalise(p) for p in new], autojunk=False)
@@ -455,7 +666,7 @@ def cmd_pairs(args: argparse.Namespace) -> None:
             kind = "removed"
         else:
             kind = "reworded"
-        new_is_a = rng.random() < 0.5
+        new_is_a = next(sides)
         number = f"{len(pairs) + 1:02d}"
         shown_old, shown_new = before or absent, after or absent
         pair = {"id": number, "a": shown_new if new_is_a else shown_old, "b": shown_old if new_is_a else shown_new}
@@ -504,7 +715,7 @@ def cmd_pairs(args: argparse.Namespace) -> None:
     (out_dir / "pairs.json").write_text(json.dumps(pairs, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (out_dir / "key.json").write_text(json.dumps(key, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"{len(pairs)} changed passage(s) written to {out_dir / 'pairs.json'}; the key is {out_dir / 'key.json'}.")
-    print("Pass the pairs inline to the workflow. Do not give the reader the key or either file path.")
+    print("Get the workflow's arguments from `args --mode compare`. Do not give the reader the key or the path of this folder.")
 
 
 def cmd_unblind(args: argparse.Namespace) -> None:
@@ -583,11 +794,20 @@ def blocks(text: str) -> list[tuple[int, int]]:
     return [m.span() for m in re.finditer(r"[^\n]+(?:\n[^\n]+)*", text) if m.group().strip()]
 
 
+# Where one sentence ends and the next begins. A footnote mark after the full stop belongs to
+# the sentence it closes. Chinese and Japanese put no space between sentences.
+FOOTNOTE = r"(?:\[\^[^\]\s]+\]|[⁰¹²³⁴-⁹])*"
+SENTENCE_BREAK = (r"(?<=[.!?])[\"”’)\]*_]*" + FOOTNOTE + r"\s+"
+                  r"|(?<=[。！？])[”’」』）]*" + FOOTNOTE + r"\s*")
+
+
 def sentence_spans(text: str) -> list[tuple[int, int]]:
     spans = []
     for start, end in blocks(text):
         cursor = start
-        for m in re.finditer(r"(?<=[.!?。！？])[\"”’)\]*_]*\s+", text[start:end]):
+        for m in re.finditer(SENTENCE_BREAK, text[start:end]):
+            if start + m.end() >= end:
+                break
             spans.append((cursor, start + m.start()))
             cursor = start + m.end()
         if cursor < end:
@@ -643,9 +863,11 @@ The document is pasted below, after the line of dashes. Read it once, at that re
 Mark every place where the reading did not go smoothly:
 - a sentence you had to read twice ("read twice")
 - a place where you lost the thread between one sentence or paragraph and the next ("lost the thread")
-- wording that sounds odd, stiff or machine-written ("odd wording")
+- wording that sounds odd, stiff, translated or machine-written, down to a single word: a linking word that says the wrong relation between two clauses, a set phrase that is not in its usual form, several words where one ordinary word would do ("odd wording")
 - a word or phrase repeated until you noticed it ("repeats")
 - a sentence that could say the same thing more plainly ("could be plainer")
+
+Headings are part of the text: mark them in the same way.
 
 For each mark give: the exact words quoted from the text (a sentence or less), one of the five labels, and in a few words what tripped you. Up to fifteen marks, worst first. Your quotes are checked against the text by a script, and a quote that is not there is thrown out.
 
@@ -754,7 +976,7 @@ def cmd_edits(args: argparse.Namespace) -> None:
     text, edits = located_edits(run_dir)
     ready = [e for e in edits if e["status"] == "ready"]
     seed = args.seed if args.seed is not None else int(hashlib.sha256((text + json.dumps([e["replacement"] for e in ready])).encode("utf-8")).hexdigest()[:12], 16)
-    rng = random.Random(seed)
+    sides = balanced_sides(random.Random(seed))
     paragraphs_at = blocks(text)
     pairs, key = [], {}
     for edit in ready:
@@ -763,7 +985,7 @@ def cmd_edits(args: argparse.Namespace) -> None:
         b = max(b, end)
         before = flat(text[a:b])
         after = flat(text[a:start] + edit["replacement"] + text[end:b])
-        new_is_a = rng.random() < 0.5
+        new_is_a = next(sides)
         pair = {"id": edit["id"], "a": after if new_is_a else before, "b": before if new_is_a else after}
         earlier = [flat(text[c:d]) for c, d in paragraphs_at if d <= a]
         if earlier:
@@ -778,7 +1000,7 @@ def cmd_edits(args: argparse.Namespace) -> None:
     for edit in edits:
         if edit["status"] != "ready":
             print(f"  {edit['id']} set aside ({edit['status']}): {edit['quote'][:100]}")
-    print(f"Pairs are in {run_dir / 'pairs.json'}: each is one paragraph with and without one edit. Pass them inline to the workflow, never the key.")
+    print(f"Pairs are in {run_dir / 'pairs.json'}: each is one paragraph with and without one edit. Get the workflow's arguments from `args --mode compare`; the reader never gets the key.")
 
 
 def rewrap(original: str, edited: str) -> str:
@@ -827,9 +1049,24 @@ def cmd_polished(args: argparse.Namespace) -> None:
     summary = {"kept": [e["id"] for e in kept], "held_for_the_owner": [{"id": e["id"], "meaning_note": e["meaning_note"]} for e in held],
                "reverted": [e["id"] for e in reverted], "set_aside": [{"id": e["id"], "status": e["status"]} for e in edits if e["status"] != "ready"],
                "words_before": count_words(text), "words_after": count_words(out)}
+    declared = None
+    if (run_dir / "checks.json").exists():
+        declared = json.loads(read(run_dir / "checks.json")).get("spelling", {}).get("declared")
+    brought_in = []
+    if declared:
+        other = "british" if declared == "american" else "american"
+        before = [hit["word"].lower() for hit in spelling_scan(text)[other]]
+        for hit in spelling_scan(out)[other]:
+            if hit["word"].lower() in before:
+                before.remove(hit["word"].lower())
+            else:
+                brought_in.append(hit["word"])
+    summary["spelling_brought_in"] = brought_in
     (run_dir / "polished.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"kept {len(kept)}, reverted {len(reverted)}, held for the owner {len(held)} (the reader said the meaning changed)")
     print(f"words: {summary['words_before']} -> {summary['words_after']}")
+    if brought_in:
+        print(f"spelling: the kept edits bring in {len(brought_in)} form(s) that are not {declared}: {', '.join(brought_in)}")
     print(f"The text with the kept edits is {run_dir / 'polished.md'}. The source document is untouched.")
 
 
@@ -866,12 +1103,12 @@ def cmd_args(args: argparse.Namespace) -> None:
                     notes.append(f"marker {marker['name']} runs on {marker.get('variant') or marker['model']}: build its prompt with marker-prompt and send it through the {marker['model']}-delegator")
             notes += lineup_notes(polish["markers"], "marker")
         else:
-            merged = json.loads(read(run_dir / "marks-merged.json"))
-            style = json.loads(read(run_dir / "style.json")) if (run_dir / "style.json").exists() else {}
+            json.loads(read(run_dir / "marks-merged.json"))  # fails here, not in the editor, if it is missing or broken
             out = {"mode": "edit", "text_path": text_path, "panel_path": config["panel_path"],
                    "editor": polish["editor"], "style_rules": polish["style_rules"], "style_files": polish["style_files"],
-                   "max_edits": polish["max_edits"], "marks": merged["marks"],
-                   "repeated_phrases": style.get("repeated_phrases", []), "long_sentences": style.get("long_sentences", [])}
+                   "max_edits": polish["max_edits"], "marks_path": str(run_dir / "marks-merged.json"),
+                   "style_path": str(run_dir / "style.json") if (run_dir / "style.json").exists() else None,
+                   "spelling": config["spelling"]}
             if polish["style_files_missing"]:
                 notes.append("style guides not found and not used, say so in the report: " + ", ".join(polish["style_files_missing"]))
     else:  # compare
@@ -887,7 +1124,14 @@ def cmd_args(args: argparse.Namespace) -> None:
             seat["model"] = "claude"
             notes.append(f"seat {name} is on another model; the comparison runs on the session's model")
         seat.pop("variant", None)
-        out = {"mode": "compare", "seat": seat, "pairs": pairs}
+        if args.inline:
+            out = {"mode": "compare", "seat": seat, "pairs": pairs}
+        else:
+            # The reader gets a copy of the pairs in a folder of its own, so it is never told
+            # where the run folder is, and the key is not beside what it reads.
+            blind = Path(tempfile.mkdtemp(prefix="writing-panel-blind-")) / "pairs.json"
+            blind.write_text(json.dumps(pairs, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+            out = {"mode": "compare", "seat": seat, "pairs_path": str(blind), "pair_count": len(pairs)}
     print(json.dumps(out, ensure_ascii=False, indent=2))
     for note in notes:
         print("note: " + note, file=sys.stderr)
@@ -912,7 +1156,7 @@ def main() -> None:
     p.add_argument("--force", action="store_true")
     p.set_defaults(func=cmd_freeze)
 
-    p = sub.add_parser("checks", help="word count and term occurrences")
+    p = sub.add_parser("checks", help="word count, term occurrences and spelling variety")
     p.add_argument("--panel", required=True)
     p.add_argument("--run-dir", required=True)
     p.set_defaults(func=cmd_checks)
@@ -972,6 +1216,8 @@ def main() -> None:
     p.set_defaults(func=cmd_polished)
 
     p = sub.add_parser("args", help="print the workflow's arguments for one mode")
+    p.add_argument("--inline", action="store_true",
+                   help="compare mode: put the pairs in the arguments instead of a file the reader opens")
     p.add_argument("--panel", required=True)
     p.add_argument("--run-dir", required=True)
     p.add_argument("--mode", required=True, choices=("review", "mark", "edit", "compare"))

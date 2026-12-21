@@ -36,7 +36,7 @@ Content comes before language. Polishing sentences that may still be cut is wast
 6. **Edits are tested blind.** A fresh reader sees old and new wording unlabelled and picks one or says "no difference". An edit that does not win goes back. This holds for the owner's edits after a review and for every edit the language editor proposes.
 7. **Human readers outrank the panel.** When a person catches what the panel missed, add it to the panel file so every later run asks about it.
 8. **Four models read every piece.** Readers on one model share blind spots, so the panel sits on four: Fable, Opus, Gemini Carbon and Gemini Neon, all four in every review and every polish. A shared finding is worth most when the readers who raised it ran on models from different makers. Sonnet and Haiku are not in the lineup: a smaller model from a maker already seated adds a voice to the count and no new view. Add a fifth reader only for a stake the four seats do not cover.
-9. **Stay small.** Four readers and one rule checker for a review; four markers, one editor and one judge for a polish. Word counts, term checks, quote checks, repeated phrases, the pairing of old and new wording and the applying of edits are done by script and cost no tokens.
+9. **Stay small.** Four readers and one rule checker for a review; four markers, one editor and one judge for a polish. Word counts, term checks, the spelling check, quote checks, repeated phrases, the pairing of old and new wording and the applying of edits are done by script and cost no tokens.
 10. **Language edits do not change what the text says.** The editor may not add, cut or soften a claim. The blind judge is asked whether the meaning differs, and an edit it flags is held for the owner and not applied.
 
 ## The panel file
@@ -71,6 +71,8 @@ Write the panel file with the owner. Fill what you can from the repository's dec
 
 The hard part is the main reader. One named kind of person, what they already believe, how much they read and how fast, and what they should do afterwards. "Policymakers and the public" is two documents.
 
+Settle the spelling, American or British, and set `spelling` in the settings block. A document that belongs with others takes theirs: read one of them and say which you found. Leave it `null` only for a text not in English.
+
 Seat the standard lineup unless the owner wants another. Spread the roles over the four models so that the main reader sits on at least two models from different makers; a seat's role is a judgment about the piece, its model is not. Tell the owner here, once, that the two Gemini seats send the whole text to Google under their account. A text that must not leave the machine gets a panel file without them.
 
 ## Review
@@ -84,6 +86,7 @@ Seat the standard lineup unless the owner wants another. Spread the roles over t
    ```sh
    python3 SKILL_DIR/scripts/panel.py checks --panel PANEL.md --run-dir RUN_DIR
    ```
+   It counts the words, finds the panel file's terms, and lists every word spelled the other way from the panel file's `spelling` and every date written in the other order (`checks.json` has the lines). These are leads: a name, the title of a publication and a quotation keep their own spelling, and the script marks the hits that are capitalised or in italics. If `spelling` is not set and the text mixes the two, say so in the report and ask the owner which it is.
 3. **Run the readers and the rule checker.** Call the workflow with the arguments from `panel.py args --mode review`. A seat whose model is `claude` runs on the session's model; `fable` or `opus` pins that model for the seat (`sonnet` and `haiku` are accepted and are not in the lineup). Every seat and the rule checker run at `high` effort unless the seat says otherwise, so a run does not depend on how the session happens to be set and the user has nothing to tune.
 4. **Run any seat on another model yourself.** A seat with `"model": "gemini"` or `"codex"` goes through that delegator skill, once, while the workflow runs. Build its prompt, which carries the frozen text because the other model gets no file access:
    ```sh
@@ -130,7 +133,7 @@ Raised by two or more readers, or by the rule checker. Each: the quoted sentence
 Listed briefly. Not recommended for action unless the owner agrees with it.
 
 ## Rules and coverage
-Rule checker results, term occurrences, word count, and which say-back items the text does and does not state.
+Rule checker results, term occurrences, word count, words spelled the other way from the document's spelling, and which say-back items the text does and does not state.
 
 ## Against a rule, or unverified
 Findings that ask for something the rules exclude; quotes not found in the text; things the checker could not check.
@@ -149,7 +152,7 @@ Use after the text has been edited, to test the edit and not the whole page.
 python3 SKILL_DIR/scripts/panel.py pairs --old OLD.md --new NEW.md --out RUN_DIR
 ```
 
-This writes `pairs.json` (each changed passage as versions A and B in a mixed order) and `key.json` (which is which). Call the workflow with the arguments from `panel.py args --mode compare`, which carry the pairs and never the key, so the reader cannot look. Save the return value as `RUN_DIR/verdicts.json`, then:
+This writes `pairs.json` (each changed passage as versions A and B in a mixed order) and `key.json` (which is which). Call the workflow with the arguments from `panel.py args --mode compare`. They point the reader at a copy of the pairs in a temporary folder of its own, away from the run folder and the key, so the reader cannot look. If the reader cannot open files outside the project, add `--inline` and the pairs travel in the arguments instead. Save the return value as `RUN_DIR/verdicts.json`, then:
 
 ```sh
 python3 SKILL_DIR/scripts/panel.py unblind --run-dir RUN_DIR
@@ -169,13 +172,13 @@ The language stage. It answers one question, how the page reads, and it takes th
    python3 SKILL_DIR/scripts/panel.py checks --panel PANEL.md --run-dir RUN_DIR
    python3 SKILL_DIR/scripts/panel.py style --run-dir RUN_DIR
    ```
-   `style` writes repeated phrases and the longest sentences to `style.json`. They are leads for the editor, not faults: a repeated name is correct, and a long sentence that holds together stays.
+   `style` writes repeated phrases and the longest sentences to `style.json`. They are leads for the editor, not faults: a repeated name is correct, and a long sentence that holds together stays. The spelling lines of `checks` do not go to the editor or the judge: a spelling is right or wrong by the panel file, and a blind reader has nothing to prefer. List them in the report for the owner.
 2. **Mark.** The markers, one on each model of the lineup, read the text as the main reader and mark where the reading stumbled: read twice, lost the thread, odd wording, repeats, could be plainer. They propose no wording and say nothing about content. Call the workflow with `panel.py args --mode mark`. For a marker on another model, build its prompt with `panel.py marker-prompt --panel PANEL.md --run-dir RUN_DIR --marker NAME` and send it through the delegator as in Review, with the `mark-schema.json` it writes. Save the workflow's markers as `RUN_DIR/marks.json` in the workflow's shape, `{"markers": [{"name", "model", "result"}]}`, add each delegator answer with `panel.py answer --kind mark --name NAME --result DELEGATOR_RUN_DIR/result.json`, then:
    ```sh
    python3 SKILL_DIR/scripts/panel.py marks --run-dir RUN_DIR
    ```
    This throws out marks whose quote is not in the text and groups the rest by sentence in `marks-merged.json`. A sentence marked by two markers is the language stage's shared finding.
-3. **Edit.** One editor reads the marks, the style rules and any style guides the panel file names, and proposes edits: an exact passage and its replacement, as small as fixes the stumble. Call the workflow with `panel.py args --mode edit`, save the return value as `RUN_DIR/edits.json`, then:
+3. **Edit.** One editor reads the marks, the style rules and any style guides the panel file names, and proposes edits: an exact passage and its replacement, as small as fixes the stumble. It opens `marks-merged.json` and `style.json` in the run folder itself, so the arguments stay short. Call the workflow with `panel.py args --mode edit`, save the return value as `RUN_DIR/edits.json`, then:
    ```sh
    python3 SKILL_DIR/scripts/panel.py edits --run-dir RUN_DIR
    ```
@@ -187,6 +190,7 @@ The language stage. It answers one question, how the page reads, and it takes th
    ```
    `polished` applies only the edits that won and that the judge did not flag for a change of meaning, and writes `RUN_DIR/polished.md`. "No difference" keeps the original: an edit nobody can feel is churn.
 5. **Read the result yourself, then report.** Read `polished.md` through once as the main reader. If a kept edit breaks a rule of the panel file, changes a name or a term, or reads worse in context than it did in its pair, take it out of your recommendation and say why. Write `RUN_DIR/polish-report.md`:
+   - words spelled the other way from the document's spelling and dates in the other order, from `checks`, and any that `polished` says the kept edits brought in;
    - each kept edit as before and after, with what it fixes and who marked the sentence;
    - edits held because the judge saw a change of meaning, with the judge's note;
    - edits that lost or made no difference, in one line each;
@@ -202,7 +206,7 @@ Give the editor and the judge different models where the panel file allows it, s
 When the user brings feedback from a human reader:
 
 1. Read the last panel report for that document, if there is one, and say which of the person's points the panel raised and which it missed.
-2. For each missed point, add a row to "Caught by people, missed by the panel" in the panel file, and add a reader question, a rule or, for a point about language, a style rule that would have caught it. Word the question about the kind of problem, not the instance: "which questions did you arrive with that the page did not answer", not "does it explain why this was not built before".
+2. For each missed point, add a row to "Caught by people, missed by the panel" in the panel file, and add a reader question, a rule or, for a point about language, a style rule that would have caught it. A point a script can settle (a spelling, a term, a length) becomes a setting and not a question: no reader is spent on it. A small point of wording (a wrong linking word, a set phrase slightly off, a phrase where one word would do) always becomes a style rule: markers read at a reader's pace and pass over such things, and the editor applies the rules whether or not a marker stopped there. Word the question about the kind of problem, not the instance: "which questions did you arrive with that the page did not answer", not "does it explain why this was not built before".
 3. If the feedback disputes something on the purpose page (the reader, the goal), do not settle it yourself. Put it to the owner; it changes what every later review tests.
 
 ## What to tell the user at the end

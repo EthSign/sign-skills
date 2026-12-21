@@ -95,6 +95,16 @@ class PanelTest(unittest.TestCase):
         again = run("freeze", "--text", self.source, "--run-dir", self.run_dir, ok=False)
         self.assertNotEqual(again.returncode, 0)
 
+    def test_freeze_does_not_record_where_the_source_is_on_this_machine(self):
+        info = json.loads((self.run_dir / "freeze.json").read_text(encoding="utf-8"))
+        self.assertEqual(info["source"], str(Path("..") / "draft.md"))
+        with tempfile.TemporaryDirectory() as far:
+            deep = Path(far) / "a" / "b" / "c" / "d" / "e" / "run"
+            run("freeze", "--text", self.source, "--run-dir", deep)
+            source = json.loads((deep / "freeze.json").read_text(encoding="utf-8"))["source"]
+            self.assertFalse(Path(source).is_absolute())
+            self.assertNotIn(str(Path.home()), source)
+
     def test_checks_count_words_and_find_terms(self):
         out = run("checks", "--panel", self.panel, "--run-dir", self.run_dir).stdout
         checks = json.loads((self.run_dir / "checks.json").read_text(encoding="utf-8"))
@@ -102,6 +112,31 @@ class PanelTest(unittest.TestCase):
         self.assertTrue(checks["over_limit"])
         self.assertEqual(len(checks["term_occurrences"]), 1)
         self.assertIn("OVER", out)
+
+    def test_checks_tell_the_spelling_and_leave_shared_words_alone(self):
+        draft = self.dir / "spelling.md"
+        draft.write_text("# Draft\n\nThe data centres run one program. We organise the exercise, supervise it "
+                         "and advise on its size.\n\nSee the *Programme for Government* and the Labour Party, "
+                         "30 January 2026.\n", encoding="utf-8")
+        run_dir = self.dir / "spelling-run"
+        run("freeze", "--text", draft, "--run-dir", run_dir)
+        out = run("checks", "--panel", self.panel, "--run-dir", run_dir).stdout
+        scan = json.loads((run_dir / "checks.json").read_text(encoding="utf-8"))["spelling"]
+        self.assertEqual(scan["verdict"], "mixed")
+        self.assertIn("British: centres, organise. American: program.", out)
+        self.assertEqual(sorted(hit["word"] for hit in scan["british"]), ["Labour", "Programme", "centres", "organise"])
+        self.assertEqual({hit["word"]: hit["other_form"] for hit in scan["british"]}["organise"], "organize")
+        self.assertEqual([hit["word"] for hit in scan["british"] if hit["in_italics"]], ["Programme"])
+        self.panel.write_text(PANEL.replace('"word_limit": 20', '"word_limit": 20, "spelling": "american"'), encoding="utf-8")
+        out = run("checks", "--panel", self.panel, "--run-dir", run_dir).stdout
+        self.assertIn("american declared; 4 British form(s) to check: centres, labour, organise, programme", out)
+        self.assertIn("2 of them capitalised or in italics", out)
+        self.assertIn("dates: 1 written day-month-year: 30 January 2026", out)
+        self.panel.write_text(PANEL.replace('"word_limit": 20', '"word_limit": 20, "spelling": "british"'), encoding="utf-8")
+        out = run("checks", "--panel", self.panel, "--run-dir", run_dir).stdout
+        self.assertIn("british declared; 1 American form(s) to check: program", out)
+        self.panel.write_text(PANEL.replace('"word_limit": 20', '"word_limit": 20, "spelling": "canadian"'), encoding="utf-8")
+        self.assertNotEqual(run("config", "--panel", self.panel, ok=False).returncode, 0)
 
     def test_quotes_found_close_and_not_found(self):
         findings = [
@@ -298,6 +333,23 @@ class PolishTest(unittest.TestCase):
             "left_alone": []})
         return run("edits", "--run-dir", self.run_dir)
 
+    def test_a_footnote_mark_ends_its_sentence_and_chinese_sentences_are_told_apart(self):
+        draft = self.dir / "notes.md"
+        draft.write_text("## The text\n\nCash is receding.[^6] As it goes, the bank's money leaves daily life.[^7] "
+                         "The product puts it back.\n\n现金正在退场。央行的钱随之离开日常生活！“产品把它送回来。”结束。\n", encoding="utf-8")
+        run_dir = self.dir / "notes-run"
+        run("freeze", "--text", draft, "--run-dir", run_dir, "--from-heading", "## The text")
+        (run_dir / "marks.json").write_text(json.dumps({"markers": [
+            {"name": "one", "result": {"marks": [{"quote": "Cash is receding", "kind": "repeats", "tripped": ""},
+                                                 {"quote": "现金正在退场", "kind": "repeats", "tripped": ""}]}},
+            {"name": "two", "result": {"marks": [{"quote": "The product puts it back.", "kind": "repeats", "tripped": ""},
+                                                 {"quote": "央行的钱随之离开日常生活", "kind": "read twice", "tripped": ""}]}}]}), encoding="utf-8")
+        run("marks", "--run-dir", run_dir)
+        merged = json.loads((run_dir / "marks-merged.json").read_text(encoding="utf-8"))["marks"]
+        self.assertEqual(sorted(m["sentence"] for m in merged),
+                         sorted(["Cash is receding.", "The product puts it back.", "现金正在退场。", "央行的钱随之离开日常生活！"]))
+        self.assertTrue(all(len(m["marked_by"]) == 1 for m in merged))
+
     def test_marks_are_checked_and_grouped_by_sentence(self):
         self.polish_through_edits()
         merged = self.load("marks-merged.json")
@@ -313,6 +365,7 @@ class PolishTest(unittest.TestCase):
                                    "05": "quote not found", "06": "overlaps an earlier edit"})
         pairs, key = self.load("pairs.json"), self.load("key.json")
         self.assertEqual([p["id"] for p in pairs], ["01", "02", "03"])
+        self.assertIn([entry["new"] for entry in key.values()].count("A"), (1, 2))  # never all on one side
         first = pairs[0]
         new_side = first["a"] if key["01"]["new"] == "A" else first["b"]
         self.assertEqual(new_side, "The system settles at once, on one record.")
@@ -321,7 +374,13 @@ class PolishTest(unittest.TestCase):
         self.assertEqual(pairs[2]["context"], "The system arrives final, at once, on one record.")
         args = json.loads(run("args", "--panel", self.panel, "--run-dir", self.run_dir, "--mode", "compare").stdout)
         self.assertEqual((args["seat"]["name"], args["seat"]["model"]), ("reader", "opus"))
-        self.assertEqual(sorted(args["pairs"][0]), ["a", "b", "id"])
+        blind = Path(args["pairs_path"])
+        self.assertEqual(sorted(json.loads(blind.read_text(encoding="utf-8"))[0]), ["a", "b", "id"])
+        self.assertEqual([f.name for f in blind.parent.iterdir()], ["pairs.json"])
+        self.assertNotIn(str(self.dir.resolve()), str(blind.resolve()))
+        self.assertEqual(args["pair_count"], 3)
+        inline = json.loads(run("args", "--panel", self.panel, "--run-dir", self.run_dir, "--mode", "compare", "--inline").stdout)
+        self.assertEqual(sorted(inline["pairs"][0]), ["a", "b", "id"])
         self.write("verdicts.json", {"verdicts": [
             {"id": "01", "pick": key["01"]["new"], "why": "plainer", "meaning_differs": False, "meaning_note": ""},
             {"id": "02", "pick": "no difference", "why": "same", "meaning_differs": False, "meaning_note": ""},
@@ -352,6 +411,27 @@ class PolishTest(unittest.TestCase):
         polished = (self.run_dir / "polished.md").read_text(encoding="utf-8")
         self.assertIn("Money moves through layers. The layers cost money, and the layers hide money. Nobody likes them.\n\nA grant cannot carry its purpose.", polished)
         self.assertTrue(polished.rstrip().endswith("The last paragraph is fine as it is."))
+
+    def test_the_editor_is_told_the_spelling_and_the_polished_copy_is_checked_for_it(self):
+        self.panel.write_text(POLISH_PANEL.replace('"word_limit": 20,', '"word_limit": 20, "spelling": "american",'), encoding="utf-8")
+        run("checks", "--panel", self.panel, "--run-dir", self.run_dir)
+        self.write("marks.json", {"markers": []})
+        run("marks", "--run-dir", self.run_dir)
+        args = json.loads(run("args", "--panel", self.panel, "--run-dir", self.run_dir, "--mode", "edit").stdout)
+        self.assertEqual(args["spelling"], "american")
+        self.assertEqual(Path(args["marks_path"]).name, "marks-merged.json")
+        self.assertNotIn("marks", args)
+        self.write("edits.json", {"edits": [
+            {"quote": "Money moves in layers.", "replacement": "Money moves through the centre in layers.", "reason": "", "marks": []}],
+            "left_alone": []})
+        run("edits", "--run-dir", self.run_dir)
+        key = self.load("key.json")
+        self.write("verdicts.json", {"verdicts": [
+            {"id": "01", "pick": key["01"]["new"], "why": "", "meaning_differs": False, "meaning_note": ""}]})
+        run("unblind", "--run-dir", self.run_dir)
+        out = run("polished", "--run-dir", self.run_dir).stdout
+        self.assertEqual(self.load("polished.json")["spelling_brought_in"], ["centre"])
+        self.assertIn("bring in 1 form(s) that are not american: centre", out)
 
     def test_review_args_carry_only_claude_seats(self):
         done = run("args", "--panel", self.panel, "--run-dir", self.run_dir, "--mode", "review")

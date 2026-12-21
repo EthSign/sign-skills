@@ -177,13 +177,15 @@ function comparePrompt() {
 
 ${seatBlock(A.seat || { who: 'a careful general reader' })}
 
-For each pair below, version A and version B are two wordings of the same passage. You are not told which is newer, and the order is mixed from pair to pair. Pick the one this reader would understand faster and believe more, or say "no difference" when neither is better. "No difference" is a real answer; use it whenever you would be guessing.
+For each pair, version A and version B are two wordings of the same passage. You are not told which is newer, and the order is mixed from pair to pair. Pick the one this reader would understand faster and believe more, or say "no difference" when neither is better. "No difference" is a real answer; use it whenever you would be guessing.
 
 Do not prefer a version because it is longer, more careful, more hedged or more polished. Prefer the one that is plainer and that you would trust. Say separately whether the two versions mean different things.
 
 Where a version reads "(this passage is absent)", the choice is between having the other version's passage and not having it. The context line, when present, is the passage just before, and is the same in both. Where the two versions are one paragraph that differs in a single place, read each paragraph through and judge how it reads across that place.
 
-${pairs.map((p) => `### Pair ${p.id}${p.context ? `\nContext (same in both): ${p.context}` : ''}\n\nVersion A:\n${p.a}\n\nVersion B:\n${p.b}`).join('\n\n')}
+${A.pairs_path
+    ? `The pairs are in the file at ${A.pairs_path}. Read that file and no other file. It is a list of ${A.pair_count || 'several'} entries; each has an "id", version "a", version "b" and, for some, "context".`
+    : pairs.map((p) => `### Pair ${p.id}${p.context ? `\nContext (same in both): ${p.context}` : ''}\n\nVersion A:\n${p.a}\n\nVersion B:\n${p.b}`).join('\n\n')}
 
 Return one verdict per pair, with the pair's id exactly as given.`
 }
@@ -222,9 +224,11 @@ Read the file at ${A.text_path} once, at that reader's pace. Read nothing else.
 Mark every place where the reading did not go smoothly:
 - a sentence you had to read twice ("read twice")
 - a place where you lost the thread between one sentence or paragraph and the next ("lost the thread")
-- wording that sounds odd, stiff or machine-written ("odd wording")
+- wording that sounds odd, stiff, translated or machine-written, down to a single word: a linking word that says the wrong relation between two clauses, a set phrase that is not in its usual form, several words where one ordinary word would do ("odd wording")
 - a word or phrase repeated until you noticed it ("repeats")
 - a sentence that could say the same thing more plainly ("could be plainer")
+
+Headings are part of the text: mark them in the same way.
 
 For each mark give the exact words quoted from the text (a sentence or less), the label, and in a few words what tripped you. Up to fifteen marks, worst first. Your quotes are checked against the file by a script, and a quote that is not there is thrown out.
 
@@ -271,9 +275,12 @@ function editPrompt() {
 The text is the file at ${A.text_path}. The document's panel file, with its purpose page, is at ${A.panel_path}; read it to know who the reader is.
 ${files.length ? `Read these style guides and follow them: ${files.join(', ')}.` : ''}
 ${rules.length ? `House style rules, which win over the style guides where they differ:\n${rules.map((r) => `- ${r}`).join('\n')}` : ''}
+${A.spelling ? `The document is written in ${A.spelling === 'american' ? 'American' : 'British'} spelling; write your replacements in it. A name, a title and a quotation keep the spelling they have.` : ''}
 
-Readers marked the sentences below as places where the reading stumbled. "marked_by" lists the readers; a sentence marked by more than one deserves most care.
-${marks.length ? JSON.stringify(marks, null, 1) : '(No marks were passed.)'}
+${A.marks_path
+    ? `Readers marked places where the reading stumbled. The marks are in the file at ${A.marks_path}: read it. Each entry under "marks" has an id, the sentence, what each reader said, and "marked_by", the readers who marked it; a sentence marked by more than one deserves most care. Ignore the "dropped" list.`
+    : `Readers marked the sentences below as places where the reading stumbled. "marked_by" lists the readers; a sentence marked by more than one deserves most care.\n${marks.length ? JSON.stringify(marks, null, 1) : '(No marks were passed.)'}`}
+${A.style_path ? `\nA script listed the phrases the text repeats and its longest sentences in the file at ${A.style_path}: read it. Repeating the name of a thing is correct; repeating a turn of phrase is worth a look. Check that each long sentence holds together; length alone is not a fault.` : ''}
 ${repeated.length ? `\nA script found these phrases repeated. Repeating the name of a thing is correct; repeating a turn of phrase is worth a look.\n${repeated.map((r) => `- ${r.times}x "${r.phrase}"`).join('\n')}` : ''}
 ${long.length ? `\nThe longest sentences, for you to check that each holds together. Length alone is not a fault.\n${long.map((l) => `- (${l.words} words) ${l.text}`).join('\n')}` : ''}
 
@@ -298,7 +305,7 @@ const TIERS = ['fable', 'opus', 'sonnet', 'haiku']
 const tierOf = (seat) => (TIERS.includes(seat.model) ? seat.model : undefined)
 
 if (A.mode === 'compare') {
-  if (!list(A.pairs).length) return { mode: 'compare', verdicts: [], note: 'No pairs were passed.' }
+  if (!A.pairs_path && !list(A.pairs).length) return { mode: 'compare', verdicts: [], note: 'No pairs were passed.' }
   phase('Compare')
   const seat = A.seat || {}
   const out = await agent(comparePrompt(), { label: 'compare', phase: 'Compare', schema: COMPARE_SCHEMA, model: TIERS.includes(seat.model) ? seat.model : undefined, effort: seat.effort || 'high' })
@@ -343,4 +350,4 @@ const failed = readers.filter((r) => !r.result).map((r) => r.seat)
 if (failed.length) log(`No answer from: ${failed.join(', ')}`)
 if (!checker) log('The rule checker returned nothing.')
 
-return { mode: 'review', text_path: A.text_path, readers, checker }
+return { mode: 'review', readers, checker }

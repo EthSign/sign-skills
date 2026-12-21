@@ -1,5 +1,47 @@
 # Changelog
 
+## 1.0.0 — 2026-12-20
+
+The language stage has now run end to end with real readers on all four models, and a colleague's corrections to a page that two AI editing passes had been over were used to test it. See "Verified" and "What the trial showed".
+
+### Added
+
+- **A spelling check.** The panel file takes `"spelling": "american"` or `"british"`. `panel.py checks` then lists every word spelled the other way and every date written in the other order, says which hits are capitalised or in italics (a name, a title and a quotation keep their own spelling), and writes the list to `checks.json`. With no spelling set it says whether the text mixes the two. The language editor is told which spelling to write in, and `panel.py polished` reports any form the kept edits brought in. Verbs in -ize count as American, so a text in Oxford spelling leaves the setting out. No model is used.
+- Setup asks which spelling the document keeps to. Learn says that a point a script can settle becomes a setting, not a question for a reader.
+- `panel.py args --mode compare --inline`, for a reader that cannot open a file outside the project.
+
+### Changed
+
+- **The markers are asked about wording down to a single word** (a linking word that says the wrong relation between two clauses, a set phrase not in its usual form, several words where one would do) and to mark headings as well as sentences.
+- **The editor and the blind reader open their input as files.** `args --mode edit` passes the paths of `marks-merged.json` and `style.json`, and `args --mode compare` writes the pairs to a temporary folder of their own, away from the run folder and the key, and passes that path. Before, the marks and the pairs travelled inside the workflow's arguments, which for a real page ran to tens of kilobytes copied by hand.
+- **A footnote mark no longer joins two sentences.** `Cash is receding.[^6] As it goes…` was read as one sentence, so marks on different sentences were counted as agreement and the list of long sentences showed whole paragraphs. Chinese and Japanese sentences, which have no space between them, are now told apart as well.
+
+- **The blind pairs are balanced between the two sides.** Each pair used to get a coin flip, and in the trial below the new wording landed on side A in 4 of 19 pairs. Every four pairs now hold two of each, in an order drawn afresh.
+
+- **A run folder no longer records where files are on the machine.** `freeze.json` gave the source's absolute path, and the review's results repeated the path of the frozen text. Run folders sit in the document's repository and get committed, so `freeze` now writes a path from the run folder, or the file's name when the source is far away, and the review returns no path.
+
+### Verified
+
+- `scripts/panel.py` by its test suite, now 22 tests.
+- **The language stage, end to end, through the Workflow tool with real models**, on a 1,700-word executive summary. Mark: two markers on Fable and Opus through the workflow, and two on `gemini-4-carbon` and `gemini-4-neon` through `gemini-delegator` 1.2.0 with `--answer-schema`; `panel.py answer --kind mark` copied both Gemini answers in. The four markers returned 47 marks, every quote was found in the text, and they fell on 24 sentences, 14 of them marked by two or more. Edit: one editor on Fable read the marks from the run folder and proposed 19 edits, all 19 found in the text, and left 6 marks alone as questions of content or settled terms. Compare: one judge on Opus read the 19 pairs from the blind copy, and its transcript shows it opened that file and no other. `polished` applied 17 edits. The Gemini markers took about 1.5 and 6 minutes at `high` effort.
+- A marker on Gemini, which 0.1.0 listed as not verified.
+
+### What the trial showed
+
+The text was one a colleague had just corrected by hand in four places, so the trial could be set beside a person.
+
+- **The script found the spelling, and the markers did not find the wording.** With the spelling set, `checks` listed all three British forms and all four day-first dates. Of the colleague's three points of wording (a wrong linking word, a set phrase in a heading, a phrase where one verb would do), no marker marked the first two and one marker of four marked the third, even with the sharper marker prompt above. A reader at reading pace notices where it stumbles, and does not notice a wrong word it reads straight through.
+- **Style rules carry that kind of point.** Three style rules written from the colleague's comments were in the panel file, and the editor proposed all three corrections under them; the judge preferred each. So what a person catches in the wording belongs in `style_rules`, which is what Learn now says. This shows the rules work once someone has written them, not that the panel finds such points unprompted.
+- **The judge is still easy on the editor.** It preferred the new wording in 18 of 19 pairs and saw no difference in one, after 12 of 14 in the earlier trial. It did flag a change of meaning in one pair, which was held back. The new wording won on side A all four times it sat there, so the result was not a lean to one side.
+
+### Not yet verified
+
+- Any seat or marker on Codex. `codex-delegator` has no `--answer-schema` yet.
+- Whether the blind judge is too easy on the editor. Two trials, 30 of 33 edits preferred and none rejected. The owner's reading of the polished copy remains the check, and a second judge on another model is the obvious next test.
+- Whether the readers' findings hold up against real readers, beyond the cases recorded in a panel file's table of what people caught.
+- The language stage on a Chinese text. The script now tells Chinese sentences apart and counts Chinese characters, and no marker, editor or judge has read one.
+- A blind reader that cannot open a file outside the project. `--inline` is there for it and has run only in the tests.
+
 ## 0.1.0 — 2026-12-15
 
 First version.
