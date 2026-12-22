@@ -19,37 +19,57 @@ searches; the built-in `Plan` agent is not part of the ladder.
 | Investigate | `explorer` | sonnet / low | Research that needs judgment: subsystem wiring, all call sites, module structure. |
 | Investigate | `Explore` (built-in) | session model, capped at opus | Exhaustive multi-location or naming-convention sweeps. |
 | Implement | `std-worker` | sonnet / medium | Most delegated implementation, parallel slices, mechanical edits, test runs. |
-| Implement | `deep-worker` | opus / high | Hard slices: unclear root causes, complex multi-file changes, migrations. |
-| Implement | `frontier-worker` | fable / high | Open-ended or long-horizon slices where a wrong design is costly, and `deep-worker` escalations. |
-| Verify | `verifier` | fable / max | Independent review of risky or hard-to-check changes written on Sonnet or Opus. |
-| Verify | `cross-verifier` | opus / max | The same review when the change was written on Fable. |
+| Implement | `deep-worker` | opus / high | Hard slices: unclear root causes, complex multi-file changes, migrations, open-ended design. |
+| Implement | `frontier-worker` | fable / high | `deep-worker` escalations, and long-horizon slices that run unattended for hours. |
+| Verify | `verifier` | fable / max | Independent review of risky or hard-to-check changes written on Opus. |
+| Verify | `cross-verifier` | opus / max | The same review when the change was written on Sonnet or Fable. |
 
-Why these choices:
+Why these choices. The scores and costs per run below are for FrontierCode
+2.0, an agentic coding benchmark, as Anthropic published them in the
+[Opus 5.6 and Sonnet 5.6 announcement](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6):
 
-- **Sonnet carries most of the work.** Sonnet 5.5 at medium effort beats the
-  previous Sonnet at high on agentic coding, so delegated implementation goes
-  to `std-worker` unless the slice is plainly hard.
-- **Search runs at low effort.** Anthropic recommends low effort on Sonnet 5.5
-  for search. Its known weakness at low effort, skipping checks after code
-  changes, does not apply to a read-only agent.
+| Model | low | medium | high | xhigh | max |
+| --- | --- | --- | --- | --- | --- |
+| Sonnet 5.6 | 42.1%, $0.48 | 46.6%, $0.59 | 49.5%, $0.96 | 52.1%, $1.61 | 52.0%, $3.79 |
+| Opus 5.6 | 56.2%, $1.28 | 56.0%, $1.35 | 55.7%, $1.82 | 57.6%, $3.12 | 56.0%, $12.68 |
+| Fable 5.2 | 35.3%, $2.10 | 38.8%, $2.48 | 46.2%, $6.72 | 50.2%, $14.19 | 48.2%, $44.70 |
+
+- **Sonnet carries most of the work.** Sonnet 5.6 at medium effort scores
+  about what Opus 5.5 scored at max (47.3%), for $0.59 a run. Delegated
+  implementation goes to `std-worker` unless the slice is plainly hard.
+- **Search runs at low effort.** Sonnet 5.6 at low matches Sonnet 5.5 at max
+  (42.2%). Lower effort checks its own work less, which matters little for a
+  read-only agent.
 - **Bulk reading uses Haiku.** Haiku 5.5 costs a twentieth as much per token
-  as Sonnet 5.5 and is the fastest model in the lineup. `scout` does
+  as Sonnet 5.6 and is the fastest model in the lineup. `scout` does
   extraction that needs no judgment, usually as several scouts in parallel.
   Single lookups stay in the main session.
-- **Hard work uses Opus.** Opus 5.5 costs half as much per token as Fable 5.2,
-  and Anthropic recommends starting with it for most coding work.
-- **Fable 5.2 is the top worker as well as a verifier.** Fable 5.2 costs $8 /
-  $40 per million tokens, down from $10 / $50 for Fable 5.1, and scores above
-  Opus 5.5 on Anthropic's own agentic coding benchmarks. Anthropic recommends
-  it for demanding reasoning and long-horizon agentic work, or when Opus 5.5
-  at higher effort still falls short. `frontier-worker` is that step: the tier
-  `deep-worker` escalates to, and the starting tier for a slice that is
-  open-ended from the start.
+- **Hard work uses Opus.** Opus 5.6 costs $4 / $20 per million tokens, the
+  same as Opus 5.5 and half the price of Fable 5.2. Anthropic recommends
+  starting with it for most workloads, and it scores above Fable 5.2 on every
+  benchmark in the announcement. Hard slices, open-ended ones included, start
+  at `deep-worker`. Its coding score is flat from low to high effort, while
+  its score on the Artificial Analysis Intelligence Index rises from 59 at
+  medium to 61 at high. `deep-worker` keeps high effort because it only gets
+  hard slices; medium is the first setting to try if you want it cheaper.
+- **Fable is the second attempt and the long-horizon worker.** Fable 5.2
+  costs $8 / $40 per million tokens. Anthropic's documentation still calls it
+  the most capable model open to all customers, and recommends it for
+  demanding reasoning and long-horizon agentic work, or when Opus 5.6 at
+  higher effort still falls short. Its published scores do not show that
+  lead, and a run costs several times as much. `frontier-worker` is therefore
+  the tier `deep-worker` escalates to, where a different model makes the
+  second attempt, and the starting tier only for a slice that has to run
+  unattended for hours.
 - **A risky change is checked by a different model from its author.**
-  `verifier` is Fable at max effort and checks work written on Sonnet or Opus.
-  Work written on Fable, by a Fable main session or by `frontier-worker`, goes
-  to `cross-verifier`, which is Opus at max effort. Use either for risky or
-  hard-to-check changes, not every change.
+  `cross-verifier` is Opus at max effort and checks work written on Sonnet or
+  Fable: by `std-worker`, by `frontier-worker`, or by a Sonnet or Fable main
+  session. Work written on Opus, by `deep-worker` or an Opus main session,
+  goes to `verifier`, which is Fable at max effort. Sonnet-written work goes
+  to Opus because either verifier is a different model from the author, and
+  at max effort Opus 5.6 scores higher than Fable 5.2 for about a third of
+  the cost per run. Use either for risky or hard-to-check changes, not every
+  change.
 - **The tiers are presets, not a path every task climbs.** A slice starts at
   the tier that fits it. When one call needs a job at a different capability,
   the Agent tool's `model` override sets it for that call.
@@ -91,6 +111,10 @@ The first version had seven tiers, including `scout`, `fast-worker`, and
 planning are faster done in the main session. `scout` was removed with them
 and is back with a narrower job: bulk reading in parallel on Haiku 5.5, not
 single lookups. `frontier-worker` and `cross-verifier` arrived with Fable 5.2.
+Opus 5.6 and Sonnet 5.6 changed no tier, model alias, or effort level, but
+they changed two routes: hard work that used to start at `frontier-worker`
+starts at `deep-worker`, and Sonnet-written work is checked by
+`cross-verifier` instead of `verifier`.
 
 Several conventions come from the
 [Codex Agent Ladder](../codex-agent-ladder/) in this repository: tiers
@@ -101,35 +125,52 @@ owns, and the diff under review.
 
 ## Requirements
 
-- Claude Code 2.1.321 or newer. The agents use model aliases, and older builds
-  map `fable` to Fable 5.1, which costs more than Fable 5.2. If you cannot
-  update, set `ANTHROPIC_DEFAULT_FABLE_MODEL=claude-fable-5-2`; that worked on
-  2.1.316.
+- Claude Code 2.1.354 or newer. The agents use model aliases, and from that
+  build `opus` and `sonnet` resolve to Opus 5.6 and Sonnet 5.6. Builds from
+  2.1.321 still run the ladder, on Opus 5.5 and Sonnet 5.5 at the same token
+  prices, but the routing above assumes the 5.6 models. Builds older than
+  2.1.321 also map `fable` to Fable 5.1, which costs more than Fable 5.2;
+  setting `ANTHROPIC_DEFAULT_FABLE_MODEL=claude-fable-5-2` worked around that
+  on 2.1.316.
+- An account or provider that serves the 5.6 models. On a current build an
+  alias can still resolve to an earlier version: an Enterprise organization
+  that has not allowed Opus 5.6 stays on Opus 5.5, Amazon Bedrock keeps an
+  older version on Mantle and in some regions, and a Claude apps gateway sets
+  its own versions. `ANTHROPIC_DEFAULT_OPUS_MODEL` and
+  `ANTHROPIC_DEFAULT_SONNET_MODEL` pin an alias to one version. Opus 5.6, like
+  Fable 5.2, has data retention requirements, so an organization with a zero
+  data retention arrangement should check them first.
 - Python 3.10 or newer (standard library only) to run the installer. On
   Windows, `python3` is often only the Microsoft Store stub; run the commands
   below with `py -3` or the full path to a real interpreter instead.
 - Access to Fable for the `frontier-worker` and `verifier` tiers. On some
   plans Fable bills to usage credits instead of the plan's included limits,
   and `claude -p` bills them without asking. Without Fable, change `model` to
-  `opus` in `frontier-worker.md` and `verifier.md` before installing; every
-  check then runs on the same model as `deep-worker`.
+  `opus` in `frontier-worker.md` and `verifier.md` before installing; work
+  written on Opus is then checked by the model that wrote it.
 
-Verified on 2026-11-11 with Claude Code 2.1.322 in a Sonnet session. The
-models come from the run's usage report and each tier's own reply; the effort
-is the configured value:
+Opus 5.6 and Sonnet 5.6 hand some requests to an earlier model: research on
+cryptography and related mathematics, some biology, and, on Opus 5.6, research
+on pretraining language models. A tier working in those areas can run on a 5.5
+model or on Opus 5 for that request.
+
+Verified on 2026-12-21 with Claude Code 2.1.354 in a Fable session. Each tier
+was spawned once and reported its own model ID; the effort is the configured
+value:
 
 | Agent | Model | Effort |
 | --- | --- | --- |
 | `scout` | Haiku 5.5 | low |
-| `explorer` | Sonnet 5.5 | low |
-| `std-worker` | Sonnet 5.5 | medium |
-| `deep-worker` | Opus 5.5 | high |
+| `explorer` | Sonnet 5.6 | low |
+| `std-worker` | Sonnet 5.6 | medium |
+| `deep-worker` | Opus 5.6 | high |
 | `frontier-worker` | Fable 5.2 | high |
 | `verifier` | Fable 5.2 | max |
-| `cross-verifier` | Opus 5.5 | max |
+| `cross-verifier` | Opus 5.6 | max |
 
-The built-in `Explore` agent was last checked on 2026-09-28 with Claude Code
-2.1.284, where it ran on Opus 5.5 at medium effort in a Fable session.
+The built-in `Explore` agent ran on Opus 5.6 in the same Fable session. Its
+effort was not checked; on 2026-09-28, with Claude Code 2.1.284, it ran at
+medium.
 
 The installer and its test suite were also run on Windows 11 (Git Bash,
 CPython 3.10.21, a checkout with `core.autocrlf=true`) on 2026-11-11. All 43
@@ -204,15 +245,16 @@ outside the markers.
 ## Verifying
 
 This spawns each tier and asks for its model. It makes one billed model call
-per tier, two of them on Fable; the run recorded under
-[Requirements](#requirements) cost $1.71:
+per tier, two of them on Fable; a run on 2026-11-11 cost $1.71:
 
 ```bash
 claude -p "Use the Agent tool to spawn these subagent types concurrently in one message: scout, explorer, std-worker, deep-worker, frontier-worker, verifier, cross-verifier. Give each the prompt: 'Do not call tools. Reply with exactly one line: MODEL=<the model your system prompt says you are powered by>'. Report each reply as '<type>: <reply>', one per line." --max-turns 4
 ```
 
-If `frontier-worker` or `verifier` reports Fable 5.1, Claude Code is older
-than 2.1.321.
+If `explorer`, `std-worker`, `deep-worker`, or `cross-verifier` reports a 5.5
+model, Claude Code is older than 2.1.354, or the account or provider keeps the
+earlier version (see [Requirements](#requirements)). If `frontier-worker` or
+`verifier` reports Fable 5.1, Claude Code is older than 2.1.321.
 
 ## Customizing
 

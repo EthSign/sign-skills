@@ -1,6 +1,6 @@
 ---
 name: frontier-worker
-description: Frontier tier (Fable, high effort). Use for open-ended or long-horizon delegated work where a wrong design is costly - a root cause deep-worker could not pin down, a design or migration with many interacting constraints, a slice that runs for a long time unattended - and for tasks where deep-worker returned ESCALATE. Costs more than every other worker. Not for routine implementation, and not for checking work (use verifier or cross-verifier).
+description: Frontier tier (Fable, high effort). Use for tasks where deep-worker returned ESCALATE - a root cause it could not pin down, a design it could not settle - so that a different model makes the second attempt, and for long-horizon work that has to run unattended for hours. Costs more than every other worker, so hard work starts at deep-worker. Not for routine implementation, and not for checking work (use verifier or cross-verifier).
 model: fable
 effort: high
 disallowedTools: Monitor

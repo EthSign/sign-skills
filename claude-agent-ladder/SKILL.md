@@ -38,7 +38,7 @@ Spawning each tier and asking for its model confirms the definitions load. This 
 claude -p "Use the Agent tool to spawn these subagent types concurrently in one message: scout, explorer, std-worker, deep-worker, frontier-worker, verifier, cross-verifier. Give each the prompt: 'Do not call tools. Reply with exactly one line: MODEL=<the model your system prompt says you are powered by>'. Report each reply as '<type>: <reply>', one per line." --max-turns 4
 ```
 
-Compare the result with the model table in `README.md`. A tier reporting an older model means the installed Claude Code maps that alias to an older release; updating Claude Code fixes it. `frontier-worker` or `verifier` reporting Fable 5.1 means Claude Code is older than 2.1.321.
+Compare the result with the model table in `README.md`. A tier reporting an older model means the installed Claude Code maps that alias to an older release; updating Claude Code fixes it. `explorer`, `std-worker`, `deep-worker`, or `cross-verifier` reporting a 5.5 model means Claude Code is older than 2.1.354, or the account or provider keeps the earlier version; the Requirements section of `README.md` lists those cases. `frontier-worker` or `verifier` reporting Fable 5.1 means Claude Code is older than 2.1.321.
 
 ## Uninstall
 
