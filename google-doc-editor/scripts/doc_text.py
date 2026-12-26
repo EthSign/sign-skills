@@ -149,31 +149,46 @@ def typed_numbers(tab):
     return tab
 
 
-CAPTION = re.compile(r'^((?:<new page> )?\W*(Figure|Table|Рисунок|Таблица) )(?:<number (\d+)>|(\d+))(?=[.:])')
+SIGNS = r'(?:\*\*|\*|</?mark>)*'           # a number can be bold or highlighted by itself
+CAPTION = re.compile(rf'^((?:<new page> )?(?:<mark>|\W)*(Figure|Table|Рисунок|Таблица) {SIGNS})(?:<number (\d+)>|(\d+))(?={SIGNS}[.:])')
 NAMES = {'Figure': r'(?:Figures?|Fig\.)', 'Table': r'(?:Tables?)', 'Рисунок': r'(?:[Рр]исун\w+|[Рр]ис\.)', 'Таблица': r'(?:[Тт]аблиц\w*|[Тт]абл\.)'}
 
 
 def renumber(old, new):
-    """(the edited lines with figures and tables counted again, what changed). References follow on lines that were not edited."""
-    caps = lambda ls: [(m.group(2), int(m.group(3) or m.group(4)), l[m.end():].replace('<mark>', '').replace('</mark>', ''), n) for n, l in enumerate(ls) for m in [CAPTION.match(l)] if m]
-    was, now, to, told = caps(old), caps(new), {}, []
-    for word in sorted({c[0] for c in was}):
+    """(the edited lines with figures and tables counted again, what to tell about it).
+
+    References follow on lines that were not edited. In a new passage they follow the captions that came with it."""
+    words = lambda l: re.sub(SIGNS, '', l)
+    caps = lambda ls: [(m.group(2), int(m.group(3) or m.group(4)), words(l[m.end():]), n) for n, l in enumerate(ls) for m in [CAPTION.match(l)] if m]
+    was, now, to, told, same = caps(old), caps(new), {}, [], {words(l) for l in old}
+    passage, n = [], 0                                  # for every line the number of the new passage it is in
+    for l in new:
+        if words(l) in same and l != '<empty>': n += 1; passage.append(0)
+        else: passage.append(n + 1)
+    for word in sorted({c[0] for c in now}):
         had = {rest: n for w, n, rest, _ in was if w == word}
-        if [n for w, n, _, _ in was if w == word] != list(range(1, 1 + len(had))): continue        # numbers with gaps are somebody's choice
         mine = [c for c in now if c[0] == word]
+        if not had or [n for w, n, _, _ in was if w == word] != list(range(1, 1 + len(had))):       # numbers with gaps are somebody's choice
+            typed = [str(n) for _, n, _, at in mine if passage[at]]
+            if typed: told.append(f'{word} {", ".join(typed)}: numbers left as they are typed')
+            continue
+        own = {}                                        # {(new passage, number its caption came with): number it gets}
         for known in (True, False):                     # a caption with its old words first: a new one may have been given its number
-            for k, (_, n, rest, _) in enumerate(mine, 1):
+            for k, (_, n, rest, at) in enumerate(mine, 1):
                 if (rest in had) == known and had.get(rest, n) <= len(had): to.setdefault((word, had.get(rest, n)), k)
+                if passage[at]: own.setdefault((passage[at], n), k)
         for k, (_, _, _, at) in enumerate(mine, 1):
             new[at] = CAPTION.sub(lambda m: m.group(1) + (f'<number {k}>' if m.group(3) else str(k)), new[at])
         moved = {n: k for (w, n), k in to.items() if w == word and n != k}
-        if not moved: continue
-        told.append(f'{word} ' + ', '.join(f'{n}→{k}' for n, k in sorted(moved.items())[:12]) + (' …' if len(moved) > 12 else ''))
-        ref, same, hit = re.compile(f'({NAMES[word]}[ \xa0])(\\d+)(?![\\d.]*\\d)'), set(old), 0
+        came = {n: k for (_, n), k in own.items() if n != k and n not in moved}
+        if not moved and not came: continue
+        ref, hit = re.compile(f'({NAMES[word]}[ \xa0]{SIGNS})(\\d+)(?![\\d.]*\\d)'), 0
         for at, l in enumerate(new):
-            if CAPTION.match(l) or l not in same: continue
-            new[at] = ref.sub(lambda m: m.group(1) + str(moved.get(int(m.group(2)), m.group(2))), l); hit += new[at] != l
-        told[-1] += f'; {hit} lines that name them follow'
+            if CAPTION.match(l): continue
+            follow = {n: k for (p, n), k in own.items() if p == passage[at]} if passage[at] else moved
+            new[at] = ref.sub(lambda m: m.group(1) + str(follow.get(int(m.group(2)), m.group(2))), l); hit += new[at] != l
+        every = sorted({**came, **moved}.items())
+        told.append(f'{word} counted again: ' + ', '.join(f'{n}→{k}' for n, k in every[:12]) + (' …' if len(every) > 12 else '') + f'; {hit} lines that name them follow')
     return new, told
 
 
@@ -519,14 +534,17 @@ class Builder:
             plan += news
         pool = [e if 'paragraph' in e else None for e in U]
         content, at = copy.deepcopy(self.old.doc['body']['content'][:1]) if 'startIndex' not in self.old.doc['body']['content'][0] else [], 0
-        for (i, l, how), now in zip(plan, final):
+        for (i, l, how), now, line in zip(plan, final, lines):
             if how in ('kept', 'edited'): at = i
             if how in ('edited', 'new'): l = now
             if how in ('kept', 'moved', 'copied') and now != l:                       # only numbers in it changed
                 e = self.table(U[i], now) if kinds(l) == 't' else self.edit(U[i], now); self.moved += how == 'moved' and len(l) > 20
                 if how == 'copied': self.paint(e)
             elif how in ('kept', 'moved'): e = copy.deepcopy(U[i]); self.moved += how == 'moved' and len(l) > 20
-            elif how in ('copied', 'taken'): e = self.taken(l) if how == 'taken' else copy.deepcopy(U[i]); self.paint(e); self.moved += how == 'taken'
+            elif how in ('copied', 'taken'):
+                e = self.taken(l) if how == 'taken' else copy.deepcopy(U[i])
+                if now != l and '<image' not in l and '<object' not in l: e = self.table(e, now) if kinds(l) == 't' else self.edit(e, now)     # its numbers are counted here
+                self.paint(e); self.moved += how == 'taken'
             elif kinds(l) == 't': e = self.table(U[i], l) if how == 'edited' else self.new_table(l, at)
             elif kinds(l) == 'x':
                 tag = next((k for k, x in enumerate(have) if x.startswith('<section break')), None) if l.startswith('<section break') else None
@@ -536,7 +554,7 @@ class Builder:
                 else: raise Problem(f'this cannot be made from text: {l}')
             elif how == 'edited' and same_kind(self.old, U[i], l): e = self.edit(U[i], l)
             else: e = self.edit(self.example(l, pool, at), l, True)
-            e['_how'], e['_at'] = how, i; content.append(e)
+            e['_how'], e['_at'], e['_number'] = how, i, re.findall(r'<number (\d+)>', line)[:1]; content.append(e)
         # Google has a paragraph before every table and page layout break, and at the end of a tab
         wall, out = lambda e: 'table' in e or 'sectionBreak' in e, []
         for n, e in enumerate(content + [None]):
@@ -546,6 +564,15 @@ class Builder:
             if e is not None: out.append(e)
         content = out
         self.name_lists(content)
+        at = collections.Counter()              # a number that would count wrong at its new place becomes a plain digit
+        for e in content:
+            shows, t = e.pop('_number', None), sync.ptext(e) if 'paragraph' in e else ''
+            if shows and NUMBER in t:
+                word = str(t[:t.index(NUMBER)].split()[-1:]); at[word] += 1
+                if at[word] != int(shows[0]):
+                    at[word] -= 1
+                    for r in e['paragraph']['elements']:
+                        if 'textRun' in r: r['textRun']['content'] = r['textRun']['content'].replace(NUMBER, shows[0]); r['endIndex'] = r['startIndex'] + sync.u16(r['textRun']['content'])
         for e in content: e.pop('_how', None); e.pop('_at', None)
         doc = dict(self.old.doc, lists=self.lists, body={'content': sync.place_all(content)}, inlineObjects=dict(self.old.doc.get('inlineObjects', {}), **self.used))
         if frames != self.old.frame_lines: doc.update(self.frames(frames))

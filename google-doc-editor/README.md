@@ -98,7 +98,8 @@ defaults:
   "sharedFolders": ["[External]"],
   "archiveFolder": "Archive",
   "ignoreInTitles": [],
-  "pictureDoc": ""
+  "pictureDoc": "",
+  "keepOut": {}
 }
 ```
 
@@ -116,6 +117,11 @@ defaults:
   from a web address, so the tool first loads it into this Doc and uses the
   address Google gives it there. Make an empty Doc, share it with the service
   account and put its ID here. Its content is overwritten every time.
+
+- **`keepOut`** protects Docs that are made another way, for example built from
+  files in a repository, where an edit here would be lost or would undo that
+  work: `{"DOC_ID": "change the files in docs/ and run make guide"}`. `save` and
+  `share` refuse such a Doc and show the words; `open` still reads it.
 
 `GOOGLE_DOC_EDITOR_HOME` names another folder than `~/.google-doc-editor`, and
 `GOOGLE_DOC_EDITOR_KEY` another key file.
@@ -143,6 +149,7 @@ The shared Doc keeps its link.
 - **A suggestion is waiting** in a tab that changes. Accept or reject it first.
 - **Somebody edits during the run.** Nothing lands at a wrong place. Run the same
   command again.
+- **The Doc is in `keepOut`.** Use the way it names.
 - **The two Docs have different tabs,** or hardly any text in common.
 
 A run that was stopped half-way, for example by a lost connection, is finished

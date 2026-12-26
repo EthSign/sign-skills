@@ -20,6 +20,7 @@ SETTINGS = {
     'archiveFolder': 'Archive',          # the folder beside a shared copy that keeps its old versions
     'ignoreInTitles': [],                # words that only one of the two titles has, such as a customer's name
     'pictureDoc': '',                    # ID of an empty Doc the tool may overwrite; needed for new pictures only
+    'keepOut': {},                       # {ID of a Doc: what to use for it instead}; save and share refuse it
 }
 
 

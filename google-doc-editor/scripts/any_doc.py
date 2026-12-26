@@ -78,7 +78,7 @@ def find(s, docs, given):
     words = re.findall(r'\w+', given.lower())
     hits = [f for f in docs.values() if not archived(f) and all(w in f['name'].lower() for w in words)]
     names = {plain_name(f['name']) for f in hits}
-    if len(names) > 1 and ' '.join(words) in names: hits = [f for f in hits if plain_name(f['name']) == ' '.join(words)]; names = {' '.join(words)}
+    if len(names) > 1 and plain_name(given) in names: hits = [f for f in hits if plain_name(f['name']) == plain_name(given)]; names = {plain_name(given)}
     ours = [f for f in hits if side(f) != 'shared'] or hits
     if len(names) == 1 and len(ours) == 1: return ours[0]
     raise Problem(f'{len(hits)} Docs match "{given}"' + ('; give the link of one:' + ''.join(f'\n  {f["name"]}  ({" / ".join(f["path"][-2:])})  {f["id"]}' for f in hits[:12]) if hits else '. A Doc that was made or shared a moment ago is listed late: give its link. Else share it with ' + gdoc.account()))
@@ -252,7 +252,7 @@ def ids(tab): return tab['documentTab'].get('inlineObjects', {})
 
 def save(args, plan=False):
     """The edited text into the Doc it was opened from."""
-    s, docs, f = start(args); files = Files(f)
+    s, docs, f = start(args); files = Files(f); own_way(f)
     if files.names() is None: raise Problem(f'open the Doc first: google_doc.py open "{args.doc}"')
     with concurrent.futures.ThreadPoolExecutor(3) as ex:
         t, d = ex.submit(twin, s, docs, f), ex.submit(read, s, f['id'])
@@ -284,7 +284,7 @@ def save(args, plan=False):
         return True
     for i, (frames, lines) in want.items():
         new, told = doc_text.renumber(tabs[i].lines, list(lines)); want[i] = frames, new, lines
-        for x in told: tell(f'  {tabs[i].tab["tabProperties"].get("title", i)}: counted again: {x}')
+        for x in told: tell(f'  {tabs[i].tab["tabProperties"].get("title", i)}: {x}')
     pictures = new_pictures(s, ['\n'.join(x[1]) for x in want.values()], live)
     built, moved = {}, 0
     others = [t for t in tabs.values()] + [doc_text.Tab(t) for t in (walk_tabs(extra['tabs']) if extra else ())]
@@ -353,6 +353,12 @@ def marks(s, doc, live):
     return all_of
 
 
+def own_way(*docs):
+    """Stop for a Doc that is made another way, such as from a source elsewhere: an edit here would be lost, or undo that one's."""
+    for f in docs:
+        if f and f['id'] in SET['keepOut']: raise Problem(f'"{f["name"]}" is not edited with this tool: {SET["keepOut"][f["id"]]}. Nothing was changed')
+
+
 def share(args, plan=False):
     """The original into the copy that other people read."""
     s, docs, f = start(args)
@@ -360,6 +366,7 @@ def share(args, plan=False):
     if args.to and (f['id'] == other['id'] or side(f) == 'shared' or side(other) == 'original'):
         raise Problem(f'name the original first and the shared copy after --to; here "{f["name"]}" would replace the text of "{other["name"]}". Nothing was changed')
     if other and side(f) == 'shared': f, other = other, f
+    own_way(f, other)
     if not other:
         raise Problem(f'no shared copy of "{f["name"]}" was found. Name it with --to. For the first copy use a Drive connector or "File > Make a copy": the service account cannot make files. Nothing was changed')
     waiting = Files(f).edited()

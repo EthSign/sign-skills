@@ -17,7 +17,7 @@ The Docs are reached through the user's own Google service account. If `setup` o
    - Move or copy whole sections with `sections move` or `sections copy`, first as they stand; edit the wording afterwards. Never read a section and write it out again.
    - Between two Docs: `open` both, `sections copy` between their files, then `save` the target with `--source-doc` naming the Doc the section came from.
 4. **Preview** when the edit is large or anything is unclear. It changes nothing. Read every `GONE` line: each must be something that was meant to go.
-5. **Save.** `save DOC` sends the edit and checks text, formatting, pictures, contents list and pages. It is done only when the last line says `done` and the exit code is 0. Then look at the pictures of the changed pages in the folder it names.
+5. **Save.** Figures and tables are counted again; read the lines that say so. `save DOC` sends the edit and checks text, formatting, pictures, contents list and pages. It is done only when the last line says `done` and the exit code is 0. Then look at the pictures of the changed pages in the folder it names.
 6. **Share,** only after the user has said that the change goes out. `share DOC` makes the shared copy equal to the original, with the same link. The first time for a pair on this computer, run `preview DOC --shared` before it and read the list: the tool cannot know yet what somebody typed into the shared copy. For a new version add `--new-version V0.2`: the first run changes nothing and prints which file to copy to which folder. Make that copy with a Drive connector if there is one, else ask the user, then repeat with `--archive-copy ID`.
 7. **Report** what changed, in which Docs, and everything the tool listed as left to do. If a run says `not finished`, say so, and run the same command again: it finishes what was begun.
 
@@ -60,6 +60,7 @@ New words are highlighted when the Doc has a shared copy, so that its readers se
 ## Boundaries
 
 - `--shared` with `save` (edit the shared copy directly) and `--overwrite` with `share` (replace what somebody typed in the shared copy) need the user's explicit go for that Doc.
+- When the tool says that a Doc is not edited with it, use the way it names. Do not take the Doc out of the settings to get past that.
 - `save` never overwrites edits other people made meanwhile: it joins them, or stops and shows both in the file. Resolve the place, then save again.
 - A suggestion that waits in a tab stops the run. Accepting or rejecting it is the user's decision.
 - Comments on text that did not change stay. A comment loses its place when its section moves or its words are typed again; the tool lists open comments on changed text. Tell the user before moving a section with open comments.

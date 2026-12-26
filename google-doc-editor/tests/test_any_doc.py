@@ -133,12 +133,44 @@ class Text(unittest.TestCase):
         plain = lambda ls: sorted(l.replace('<mark>', '').replace('</mark>', '').replace('2', '1') for l in ls)      # only figure numbers differ
         self.assertEqual(plain(t.lines), plain(D.Tab(GUIDE).lines))
         self.assertIn(BLUE, styles(t, 'two')); self.assertEqual(sum('<image' in l for l in t.lines), 1)
-        self.assertTrue(told and told[0].startswith('Figure 1→2, 2→1'), told)
+        self.assertTrue(told and told[0].startswith('Figure counted again: 1→2, 2→1'), told)
         self.assertFalse(any('<mark>' in l for l in t.lines if not l.startswith(('Figure', 'See'))), t.lines)
 
     def test_references_follow_when_figures_are_counted_again(self):
         t, told = edit(lambda x: x.replace('# Storage', '<image kix.pic 300x200>\n\nFigure 2. Another.\n\n# Storage'))
         self.assertIn('Figure 3. The disk.', t.lines); self.assertTrue(any(l.startswith('See Figure 3 and') for l in t.lines), t.lines)
+
+    def test_a_highlighted_number_is_still_a_number(self):
+        old = ['See Figure <mark>2</mark>.', '**Figure <mark>1</mark>. One.**', '<mark>**Figure 2. Two.**</mark>']
+        new, told = D.renumber(old, [old[0], '**Figure 9. New.**', *old[1:]])
+        self.assertEqual(new, ['See Figure <mark>3</mark>.', '**Figure 1. New.**', '**Figure <mark>2</mark>. One.**', '<mark>**Figure 3. Two.**</mark>'])
+        self.assertEqual(len(told), 1)
+
+    def test_references_in_a_copied_passage_follow_its_own_captions(self):
+        old = ['Table 1. One.', 'See Table 1.', '<empty>', 'End.']
+        new, told = D.renumber(old, [*old[:2], 'Copied.', 'See Table 12 and Table 1.', '<empty>', 'Table 12. Came along.', '<empty>', 'End.'])
+        self.assertEqual(new[3:6], ['See Table 2 and Table 1.', '<empty>', 'Table 2. Came along.']); self.assertIn('12→2', told[0])
+
+    def test_captions_from_another_doc_get_the_numbers_of_this_one(self):
+        more = tab(para('Users', name='HEADING_1'), para('Look at Figure 8 before you add a user.'), para('Figure 8. The list of all users.'),
+                   para('Look at Figure 9 before you remove a user.'), para('Figure \ue907. The list of removed users.'))
+        for at in ('# Storage', None):
+            text = D.Tab(more).text().replace('<number 1>', '<number 9>')
+            t, told = edit(lambda x: x.replace(at, text + '\n' + at) if at else x + '\n' + text, others=[D.Tab(more)])
+            a, b = (2, 3) if at else (3, 4)
+            for l in (f'Look at Figure {a} before you add a user.', f'Figure {a}. The list of all users.', f'Look at Figure {b} before you remove a user.', f'Figure {b}. The list of removed users.'):
+                self.assertIn(l, t.lines)
+            self.assertIn('Figure 4. The disk.' if at else 'Figure 2. The disk.', t.lines)
+
+    def test_a_number_that_counts_by_itself_keeps_counting_where_it_can(self):
+        auto = tab(para('Figure \ue907. The first of them.'), para('Words.'), para('Figure \ue907. The second of them.'))
+        t, _ = edit(lambda x: x.replace('Words.', 'Words.\n\nFigure 7. Typed.'), auto)
+        self.assertEqual(t.lines, ['Figure <number 1>. The first of them.', 'Words.', 'Figure 2. Typed.', 'Figure 3. The second of them.'])
+
+    def test_captions_nobody_counted_stay_as_typed(self):
+        self.assertEqual(D.renumber(['Text.'], ['Text.', 'Table 4. New.']), (['Text.', 'Table 4. New.'], ['Table 4: numbers left as they are typed']))
+        gaps = ['Table 2. Two.', 'Table 5. Five.']
+        self.assertEqual(D.renumber(gaps, gaps[::-1]), (gaps[::-1], []))
 
     def test_numbers_that_count_by_themselves_are_shown_and_can_be_typed(self):
         auto = tab(para('Table \ue907. One.'), para('Figure \ue907. A.'), para('Figure \ue907. B.'))
@@ -214,6 +246,14 @@ class Docs(unittest.TestCase):
         other = tab(para('Minutes', name='HEADING_1'), para('Nobody came.'), para('Lunch was good.'))
         with self.assertRaisesRegex(S.Problem, 'hardly any text in common'): self.share('d', 'e', GUIDE, other)
         self.assertEqual(A.pairs(), {}); self.assertEqual(self.share('d', 'e', GUIDE, other, overwrite=True), ['e' * 30])
+
+    def test_a_doc_with_another_way_is_refused(self):
+        with unittest.mock.patch.dict(A.SET, {'keepOut': {'e' * 30: 'use "make guide"'}}):
+            with self.assertRaisesRegex(S.Problem, 'make guide'): self.share('d', 'e', GUIDE, GUIDE)
+
+    def test_the_exact_title_wins_over_longer_ones(self):
+        self.docs['c' * 30] = dict(self.INSIDE, id='c' * 30, name='Panel User Guide (internal draft)')
+        self.assertEqual(A.find(None, self.docs, 'ACME User Guide (internal draft)')['id'], 'a' * 30)
 
     def test_a_new_picture_needs_its_doc(self):
         with self.assertRaisesRegex(S.Problem, 'pictureDoc'): A.new_pictures(None, ['<image /tmp/x.png>'], {})
