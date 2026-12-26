@@ -445,7 +445,7 @@ def show(args):
     for f in sorted(docs.values(), key=lambda f: f['name'].lower()):
         if side(f) == 'shared': continue
         to = [g for g in shared if g['id'] == known.get(f['id'])] or [g for g in shared if side(f) and plain_name(g['name']) == plain_name(f['name'])]
-        tell(f'{f["name"]}' + ''.join(f'  ->  {g["name"]}' for g in to)); left += [g['id'] for g in to]
+        tell(f'{f["name"]}' + (f'  (not edited here: {SET["keepOut"][f["id"]]})' if f['id'] in SET['keepOut'] else '') + ''.join(f'  ->  {g["name"]}' for g in to)); left += [g['id'] for g in to]
     for g in sorted(shared, key=lambda f: f['name'].lower()):
         if g['id'] not in left: tell(f'(shared only)  {g["name"]}')
     return True
