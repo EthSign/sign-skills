@@ -2,6 +2,7 @@
 """Edit any Google Doc as text: open it, change the text, save it back, bring it to the copy that other people read.
 
   google_doc.py setup                        once: the private Python environment, and what is still missing
+  google_doc.py setup --new-key [--yes]      the user's own service account and key, made with gcloud (see SETUP.md)
   google_doc.py list                         every Doc the service account can open
   google_doc.py open     DOC                 the Doc as text files, one per tab; edit these
   google_doc.py preview  DOC [--shared]      changes nothing: what `save` (or `share`) would change
@@ -21,10 +22,10 @@ import gdoc
 NEEDS = ['google-auth>=2.30,<3', 'requests>=2.32,<3', 'Pillow>=10']
 
 
-def tell(*a): print(*a, flush=True)
+def tell(*a, **kw): print(*a, flush=True, **kw)
 
 
-def setup():
+def setup(args=None):
     """Make what can be made, and say what is still missing."""
     if sys.version_info < (3, 9): sys.exit('Python 3.9 or newer is needed.')
     gdoc.HOME.mkdir(parents=True, exist_ok=True); os.chmod(gdoc.HOME, 0o700)
@@ -35,7 +36,17 @@ def setup():
     ok = True
     for name, why in (('git', 'joins your edit with one somebody else made meanwhile'), ('pdftotext', 'page checks and contents lists; part of Poppler'), ('pdftoppm', 'pictures of changed pages; part of Poppler')):
         if not shutil.which(name): ok = False; tell(f'MISSING: {name} ({why})')
-    if not gdoc.KEY.exists(): tell(f'MISSING: the service-account key at {gdoc.KEY}. The README says how to make one.'); return False
+    new = getattr(args, 'new_key', False) and not gdoc.KEY.exists()
+    if getattr(args, 'new_key', False):
+        import new_key
+        tell('')
+        try:
+            if not new_key.make(tell, args.yes, args.project, args.account): return True
+        except new_key.Problem as e: tell(f'STOPPED: {e}'); return False
+    if not gdoc.KEY.exists(): tell(f'MISSING: the service-account key at {gdoc.KEY}. "setup --new-key" shows how it would be made; SETUP.md has all the steps.'); return False
+    if new:
+        tell('Waiting until Google knows the new key …')
+        if subprocess.run([str(gdoc.python()), '-W', 'ignore', new_key.__file__]).returncode: ok = False; tell('Google does not let the new key in yet. This can take some minutes: run "list" a little later.')
     if os.name != 'nt' and gdoc.KEY.stat().st_mode & 0o077: tell(f'The key can be read by other users of this computer: chmod 600 "{gdoc.KEY}"')
     gdoc.settings()
     tell(f'Share the Docs, or the folder they are in, with this address as Editor:\n  {gdoc.account()}')
@@ -48,7 +59,11 @@ def main():
         return sections.main(sys.argv[2:])
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='cmd', required=True, metavar='COMMAND')
-    sub.add_parser('setup'); sub.add_parser('list'); sub.add_parser('sections')
+    a = sub.add_parser('setup'); sub.add_parser('list'); sub.add_parser('sections')
+    a.add_argument('--new-key', action='store_true', help='make a service account and its key in Google Cloud; without --yes only say what would be made')
+    a.add_argument('--yes', action='store_true', help='the user has seen the list and said yes')
+    a.add_argument('--project', metavar='ID', help='use this Google Cloud project instead of a new one')
+    a.add_argument('--account', metavar='EMAIL', help='the Google account to make it with, when several are signed in')
     for name in ('open', 'preview', 'save', 'share'):
         a = sub.add_parser(name); a.add_argument('doc', metavar='DOC', help='a link, an ID or words of the title')
         if name == 'open': a.add_argument('--again', action='store_true', help='drop edits of the text that were not saved'); continue
@@ -68,7 +83,7 @@ def main():
             a.add_argument('--archive-copy', metavar='ID', help='the copy of the present version, for a new version')
             a.add_argument('--overwrite', action='store_true', help='replace what somebody edited in the shared copy')
     args = ap.parse_args()
-    if args.cmd == 'setup': sys.exit(0 if setup() else 1)
+    if args.cmd == 'setup': sys.exit(0 if setup(args) else 1)
     gdoc.use_private_env()
     import any_doc
     for k in ('overwrite', 'marks', 'no_marks'): setattr(args, k, getattr(args, k, False))

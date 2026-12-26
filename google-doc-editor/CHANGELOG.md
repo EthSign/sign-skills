@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.1.0 — 2026-12-25
+
+An agent can now do the whole set-up. Before, the user had to make the service account by hand in the Google Cloud console.
+
+### Added
+
+- `SETUP.md`, the set-up as steps for the agent: the programs, the sign-in, the service account, sharing the Docs, a check, and the folder names. The user signs in, says yes to the list of what will be made, and shares a folder.
+- `setup --new-key` shows which project, service account and key would be made, and with which Google account. With `--yes` it makes them with gcloud, puts the key into the home folder without printing it, and waits until Google accepts it. `--project` uses a project that exists, `--account` another signed-in account. A stopped run goes on where it stopped.
+- Plain words and the next step when Google refuses: keys blocked by the organisation, terms not accepted, no right to make a project, too many projects, sign-in run out.
+
+### Fixed
+
+- A key made moments ago is known to some of Google's servers and not yet to others. Such a refusal is tried again for up to a minute instead of ending in an error, and so is a connection that drops during the sign-in.
+- A Doc that is not shared with the service account is reported in one sentence with the address to share it with.
+- `list` says that Docs shared a moment ago are listed later, and that their link works at once.
+
+### Verified
+
+- Live on macOS with a personal Google account that had gcloud signed in: a new project, service account and key in 15 s, then a folder shared with the account, a Doc opened, edited, saved and listed. A lost key was made again in the same project. The project, the keys and the Doc were deleted afterwards.
+- An agent that had not seen the skill followed `SETUP.md` up to the point where something would be made.
+- 82 offline tests, with a stand-in for gcloud.
+
+### Not yet verified
+
+- A Google Cloud organisation that blocks keys or projects, a first use of Google Cloud, and a sign-in that has run out. Their messages were tested with the stand-in only.
+
 ## 1.0.0 — 2026-12-25
 
 First version. An agent edits any existing Google Doc as text files, and a script brings only the difference into the Doc, checks the result, and later brings it to the copy that other people read.

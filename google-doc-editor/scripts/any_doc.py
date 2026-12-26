@@ -65,6 +65,8 @@ def plain_name(name):
 def fetch(s, i):
     """A Doc by its ID; the listing misses files of the last minutes."""
     get = lambda x: gdoc.call(s, 'GET', f'{DRIVE}/{x}', params={'fields': 'id,name,mimeType,parents', 'supportsAllDrives': 'true'}).json()
+    first = s.get(f'{DRIVE}/{i}', params={'fields': 'id', 'supportsAllDrives': 'true'})
+    if first.status_code in (403, 404): raise Problem(f'this Doc cannot be opened: {i}\nEither the link is wrong or the Doc is not shared with {gdoc.account()}. Share it, or its folder, with that address as Editor')
     f = g = get(i); path = []
     while g.get('parents') and len(path) < 12: g = get(g['parents'][0]); path.insert(0, g['name'])
     return dict(f, path=path)
@@ -440,7 +442,7 @@ def preview(args): return share(args, True) if args.shared else save(args, True)
 def show(args):
     """Every Doc the account can open, originals with their shared copies."""
     docs = {i: f for i, f in catalog(gdoc.session(False)).items() if not archived(f) and i != SET['pictureDoc']}
-    if not docs: tell(f'No Doc is shared with {gdoc.account()} yet.'); return True
+    if not docs: tell(f'No Doc is listed for {gdoc.account()}. Share the Docs or their folder with it as Editor. After sharing, Google lists them some minutes late; "open LINK" works at once.'); return True
     known, shared, left = pairs(), [f for f in docs.values() if side(f) == 'shared'], []
     for f in sorted(docs.values(), key=lambda f: f['name'].lower()):
         if side(f) == 'shared': continue

@@ -1,13 +1,13 @@
 ---
 name: google-doc-editor
-description: Edit Google Docs fast and without losing anything. Opens any Google Doc as text files, sends only what changed back into the same Doc as one guarded edit, checks the result, and brings a reviewed original to the copy that other people read, with an archive copy for a new version. Use whenever an existing Google Doc has to be changed, including one-line fixes, large edits, moving or copying sections within or between Docs, updating a shared copy, or publishing a new version of a Doc. Not for creating a new Doc, for Sheets or Slides, or for answering questions about a Doc.
+description: Edit Google Docs fast and without losing anything. Opens any Google Doc as text files, sends only what changed back into the same Doc as one guarded edit, checks the result, and brings a reviewed original to the copy that other people read, with an archive copy for a new version. Use whenever an existing Google Doc has to be changed, including one-line fixes, large edits, moving or copying sections within or between Docs, updating a shared copy, or publishing a new version of a Doc. Also use it when the user asks to set up or install the Google Doc editor. Not for creating a new Doc, for Sheets or Slides, or for answering questions about a Doc.
 ---
 
 # Google Doc Editor
 
 Use `scripts/google_doc.py` relative to this skill directory for every change to an existing Google Doc. Do not write one-off scripts for a Doc, do not send hand-made API batches, and do not read a Doc and type it out again.
 
-The Docs are reached through the user's own Google service account. If `setup` or any other command says that the key or the environment is missing, point the user to "Set up once" in [README.md](README.md) and stop. Never print, copy, commit or upload the key.
+The Docs are reached through the user's own Google service account. If a command says that the key or the environment is missing, or the user asks for the set-up, follow [SETUP.md](SETUP.md): you run the commands, the user signs in, says yes to what will be made, and shares the folder. Never print, copy, commit or upload the key.
 
 ## Workflow
 
