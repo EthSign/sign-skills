@@ -3,12 +3,13 @@
 Everything personal is kept outside the skill, in ~/.google-doc-editor (or the folder named in GOOGLE_DOC_EDITOR_HOME):
 
   service-account.json    the key; or name another file in GOOGLE_DOC_EDITOR_KEY
+  google-cloud.json       the names of the project and the account when `setup --new-key` made them
   settings.json           optional, see SETTINGS
   env/                    the private Python environment that `google_doc.py setup` makes
   docs/                   the opened Docs as text
   runs/                   what the tool read and exported, to compare the next run with
 """
-import json, os, sys, time, warnings
+import functools, json, os, sys, time, warnings
 from pathlib import Path
 
 HOME = Path(os.environ.get('GOOGLE_DOC_EDITOR_HOME', '~/.google-doc-editor')).expanduser()
@@ -51,7 +52,7 @@ def account():
 def session(write=True):
     """A signed-in session; write=False can only read, whatever the caller does with it."""
     warnings.filterwarnings('ignore', category=FutureWarning)
-    if not KEY.exists(): sys.exit(f'No service-account key at {KEY}. See "Set up once" in the README of this skill.')
+    if not KEY.exists(): sys.exit(f'No service-account key at {KEY}. See SETUP.md of this skill.')
     try:
         from google.oauth2 import service_account
         from google.auth.transport.requests import AuthorizedSession
@@ -64,7 +65,27 @@ def session(write=True):
             if method.upper() != 'GET': return go(method, url, **kw)       # a write is never repeated blindly: it may have arrived
             kw.pop('timeout', None)
             return patient(lambda wait: go(method, url, timeout=wait, **kw))
+    sign_in(creds)
     return Session(creds)
+
+
+def sign_in(creds, waits=(2, 4, 8, 16, 30)):
+    """Get the token now; nothing has been sent yet, so it can always be tried again. Some of Google's servers know
+    a new key minutes before the others, and a connection can drop."""
+    from google.auth.exceptions import RefreshError, TransportError
+    from google.auth.transport.requests import Request
+    request = functools.partial(Request(), timeout=20)
+    for wait in (*waits, None):
+        try: return creds.refresh(request)
+        except TransportError as e:
+            if wait is None: sys.exit(f'No connection to Google: {str(e)[:300]}')
+            print('  the connection to Google dropped; trying again', file=sys.stderr, flush=True)
+            time.sleep(min(wait, 4))
+        except RefreshError as e:
+            if wait is None or 'Invalid JWT Signature' not in str(e):
+                sys.exit(f'Google does not accept the key at {KEY}: {e.args[0] if e.args else e}\nIf it was made a few minutes ago, try again a little later. Else the key or its account was deleted: see SETUP.md.')
+            print('  Google does not know this key everywhere yet; trying again', file=sys.stderr, flush=True)
+            time.sleep(wait)
 
 
 def patient(get, waits=(45, 120, 300)):

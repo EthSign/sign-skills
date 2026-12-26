@@ -23,7 +23,7 @@ open  →  edit the text  →  preview  →  save  →  you look at it  →  sha
 
 | Command | What it does |
 | --- | --- |
-| `setup` | Makes the private Python environment and says what is still missing |
+| `setup` | Makes the private Python environment and says what is still missing; `setup --new-key` makes the service account |
 | `list` | Shows every Doc the tool can open, originals with their shared copies |
 | `open DOC` | Writes the Doc as text files, one per tab |
 | `preview DOC` | Changes nothing; lists what `save` would change |
@@ -55,7 +55,8 @@ What it holds to:
 - Python 3.9 or newer and Git
 - [Poppler](https://poppler.freedesktop.org/) for the page checks
   (`brew install poppler`, or `apt install poppler-utils`)
-- A Google service account with a key (next section)
+- A Google service account with a key, which the set-up makes for you with
+  [gcloud](https://docs.cloud.google.com/sdk/docs/install) (below)
 
 Tested on macOS. Linux should work and was not tested; Windows is not
 supported yet.
@@ -67,25 +68,32 @@ Code, or to `~/.codex/skills/google-doc-editor/` for Codex.
 
 ## Set up once
 
-1. **Make a service account.** In the [Google Cloud console](https://console.cloud.google.com/)
-   create or choose a project, enable the **Google Docs API** and the
-   **Google Drive API**, and create a service account under
+Ask your agent:
+
+> Set up the Google Doc Editor.
+
+It follows [`SETUP.md`](SETUP.md), runs the commands and tells you when it needs you. Your part is:
+
+1. **Sign in** to Google in the browser.
+2. **Say yes** to the list of what will be made: a Google Cloud project, a service account in it, and its key.
+   No billing account is needed.
+3. **Share** the folder with your Docs with the address it gives you, as Editor. The tool can open what is
+   shared with that address and nothing else.
+
+The key is kept at `~/.google-doc-editor/service-account.json`. Whoever has this file can edit every Doc shared
+with the account: keep it out of Git, chats and shared folders. If it leaks, delete the key in the
+[Google Cloud console](https://console.cloud.google.com/) and make a new one. Google Cloud organisations made since
+May 2024 block such keys unless an administrator allows them; the set-up says so and what to ask for.
+
+### By hand
+
+1. In the [Google Cloud console](https://console.cloud.google.com/) create or choose a project, enable the
+   **Google Docs API** and the **Google Drive API**, and create a service account under
    *IAM & Admin › Service accounts*. It needs no role in the project.
-2. **Make a key** for it (*Keys › Add key › JSON*) and put the file at
-   `~/.google-doc-editor/service-account.json`. Whoever has this file can edit
-   every Doc shared with the account: keep it out of Git, chats and shared
-   folders. If it leaks, delete the key in the console and make a new one.
-   Some organisations block such keys; then an administrator has to allow it.
-3. **Run setup:**
-
-   ```sh
-   python3 ~/.claude/skills/google-doc-editor/scripts/google_doc.py setup
-   ```
-
-   It installs `google-auth`, `requests` and `Pillow` into a private environment
-   and prints the address of the service account.
-4. **Share the Docs** with that address as **Editor**, one by one or as a whole
-   folder. The tool can open what is shared with it and nothing else.
+2. Make a key for it (*Keys › Add key › JSON*) and put the file at `~/.google-doc-editor/service-account.json`.
+3. Run `python3 ~/.claude/skills/google-doc-editor/scripts/google_doc.py setup`. It installs `google-auth`,
+   `requests` and `Pillow` into a private environment and prints the address of the service account.
+4. Share the Docs with that address as **Editor**, one by one or as a whole folder.
 
 ### Settings (optional)
 
