@@ -25,3 +25,9 @@
 - The Codex profiles, routing instructions, installer, and tests were implemented for this skill. No copied third-party bridge, SDK, runtime package, or additional license grant is introduced.
 - Configuration, installation, and validation references are linked in [`codex-agent-ladder/README.md`](codex-agent-ladder/README.md).
 
+
+## Google Doc Editor
+
+- New local implementation. No third-party code is copied or bundled.
+- `setup` installs `google-auth` (Apache-2.0), `requests` (Apache-2.0) and `Pillow` (MIT-CMU) from PyPI into a private environment on the user's computer. Poppler is installed by the user and called as a separate program.
+- Setup references are in [`google-doc-editor/README.md`](google-doc-editor/README.md).
