@@ -447,7 +447,7 @@ class Section:
             self.PU = PU if to_end else trim(PU)
         self._pairs, self.seen, self.emphasis, self.by_hand = None, None, [], []
         self.keep, self.kept_marks = False, 0          # keep highlights that the scratch does not have
-        self.known = {}                                # {picture in the live Doc: the scratch picture it shows}
+        self.known = {}                                # {picture_key of a picture in the live Doc: the scratch picture it shows}
         self.aim = lambda link: link                   # where a link of the scratch leads in the live Doc
 
     def loc(self, i): return {'index': i, 'tabId': self.tab}
@@ -471,9 +471,9 @@ class Section:
     def align(self, L, S):
         """align, with each picture as a word of its own: the live one under the name of the source picture it shows."""
         names = lambda e: [r['inlineObjectElement']['inlineObjectId'] for r in e.get('paragraph', {}).get('elements', []) if 'inlineObjectElement' in r]
-        live = {id(e) for e in L}
-        if any(n not in self.known for e in L for n in names(e)): return align(L, S)       # not known yet: pair by the words around them
-        shown = lambda e: tuple(self.known[n] if id(e) in live else n for n in names(e))
+        live, mine = {id(e) for e in L}, lambda n: picture_key(self.tab, n)
+        if any(mine(n) not in self.known for e in L for n in names(e)): return align(L, S)       # not known yet: pair by the words around them
+        shown = lambda e: tuple(self.known[mine(n)] if id(e) in live else n for n in names(e))
         return align(L, S, lambda e: (key(e), shown(e)), lambda a, b: sim(a, b) if len(shown(a)) != len(shown(b)) or shown(a) == shown(b) or ptext(a).strip(OBJ + '\n') else 0)
 
     def text_equal(self):
@@ -1251,6 +1251,12 @@ def frame_plan(tab, scratch_tab):
     return reqs
 
 
+def picture_key(tab, name):
+    """Under what the memory of pictures ('knownPictures') keeps a picture of the live Doc. The ID of a picture is its own
+    in one tab only: a tab made with "Duplicate" has the IDs of the tab it was copied from, and shows other pictures."""
+    return f'{tab}/{name}'
+
+
 def picture(uri):
     """(size, a small grey version) of a picture, to tell whether two show the same; None when the link no longer works."""
     import requests
@@ -1307,7 +1313,8 @@ class Job:
         self.seen = set(self.cfg['knownEmphasis']) if self.cfg.get('knownEmphasis') is not None else None
         self.keep = False
         self.names, self.dead, self.marks, self.loose = {}, {}, {}, set()
-        self.known = self.cfg.setdefault('knownPictures', {})     # {picture in the live Doc: the scratch picture it shows}
+        self.known = self.cfg.setdefault('knownPictures', {})     # {picture_key of a picture in the live Doc: the scratch picture it shows}
+        for k in [k for k in self.known if '/' not in k]: del self.known[k]      # kept by ID alone before 1.1.1: which tab is not known, so they are compared again
 
     def say(self, *a): self.lines.append(' '.join(str(x) for x in a))
 
@@ -1475,7 +1482,7 @@ class Job:
         return out
 
     def unknown_pictures(self, secs):
-        return [t for t in self.picture_pairs(secs) if self.known.get(t[1]['inlineObjectElement']['inlineObjectId']) != t[2]]
+        return [t for t in self.picture_pairs(secs) if self.known.get(picture_key(t[0].tab, t[1]['inlineObjectElement']['inlineObjectId'])) != t[2]]
 
     def renew(self, secs, names):
         """Working links for the scratch pictures that are compared or put in."""
@@ -1516,7 +1523,8 @@ class Job:
         for s, x, y, si in sorted(todo, key=lambda t: -t[1]['startIndex']):
             old, new = self.small[uri(s.T['inlineObjects'][name(x)])], self.small.get(y) or self.small[uri(s.S['inlineObjects'][y])]
             if not old or not new: raise Problem('Google does not hand out some of the pictures; run this again')
-            if (verify or name(x) not in self.known) and not pictures_differ(old, new): self.known[name(x)] = y
+            k = picture_key(s.tab, name(x))
+            if (verify or k not in self.known) and not pictures_differ(old, new): self.known[k] = y
             else: changed.append((s, x, y, si, old, new))
         if self.args.cmd == 'apply' and not verify: self.renew(secs, {t[2] for t in changed})
         out = []

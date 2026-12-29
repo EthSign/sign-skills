@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.1.1 — 2026-12-29
+
+### Fixed
+
+- Pictures in a tab that was made with "Duplicate" in the Docs page. Such a tab has the picture IDs of the tab it was copied from, and the tool remembered which picture a picture of the Doc shows by that ID alone. When the two tabs show different pictures, such as screenshots in two languages, every `preview` listed the pictures of one of the tabs as changed and every run put the same pictures in again. The text and the pictures in the Doc were right all the time. A picture is now remembered by its tab and its ID.
+- What was remembered before this version is not used and is taken out of the memory at the next run. That run compares each picture once by what it shows, which takes a few seconds, and changes nothing in the Doc.
+
+### For callers of `sync_doc.py`
+
+- The keys of `knownPictures` are now `sync_doc.picture_key(tab, id)`, which is `TAB/ID`. A caller that only keeps the dict between runs needs no change. A caller that fills it itself uses that function.
+
+### Verified
+
+- Live: a Doc with an English and a Russian tab, the second made by duplicating the first, nine pictures in each under the same IDs. Three previews in a row ended with "Nothing to do"; the first compared the 18 pictures, the others none. Before, every preview listed nine pictures as changed.
+- 85 offline tests. The three new ones use two tabs with the same picture ID and different pictures; two of them fail on 1.1.0.
+
 ## 1.1.0 — 2026-12-25
 
 An agent can now do the whole set-up. Before, the user had to make the service account by hand in the Google Cloud console.

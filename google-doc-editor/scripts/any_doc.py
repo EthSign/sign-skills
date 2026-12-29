@@ -297,7 +297,7 @@ def save(args, plan=False):
     one_language(tabs, want)
     cfg = {'doc': f['id'], 'external': side(f) == 'shared', 'live': live, 'built': {'text': dict(live, tabs=list(built.values()))}, 'highlight': 'keep', 'frames': True, 'quiet': True,
            'sections': [{'name': tabs[i].tab['tabProperties'].get('title', i), 'tab': i, 'scratch': 'text', 'scratchTab': i, 'exact': True} for i in want],
-           'knownPictures': {k: k for i in want for k in ids(tabs[i].tab)}, 'typeNumbers': doc_text.typed_numbers, 'marks': marks(s, f['id'], live)}
+           'knownPictures': {sync.picture_key(i, k): k for i in want for k in ids(tabs[i].tab)}, 'typeNumbers': doc_text.typed_numbers, 'marks': marks(s, f['id'], live)}
     args.overwrite = True                                   # what others edited was merged above
     ok = run(cfg, args, 'plan' if plan else 'apply', args.shared)
     if ok and not plan:

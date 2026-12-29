@@ -3,7 +3,8 @@
 
 Documents here are small hand-made copies of the Docs API's JSON, with paragraphs only. The text
 requests a plan produces are applied by a small stand-in for the API, and the result is compared.
-Tables, pictures, contents lists and page checks need a live Doc (see "Verified" in CHANGELOG.md).
+Tables, contents lists and page checks need a live Doc (see "Verified" in CHANGELOG.md), and so does
+comparing two pictures: here a picture is a letter, and only the bookkeeping is tested.
 """
 import argparse
 import copy
@@ -291,6 +292,61 @@ class WholeRun(unittest.TestCase):
         with unittest.mock.patch.object(S.shutil, 'which', lambda x: x), unittest.mock.patch.object(S.Job, 'pdfs', lambda self, tabs, rev: {t: None for t in tabs}):
             ok, said = self.run_it(self.NEW, no_pages=False)
         self.assertFalse(ok); self.assertIn('PAGES NOT CHECKED', said)
+
+
+def with_picture(d, name, link):
+    """The Doc with two more paragraphs at the end of its first tab: a picture under this ID, and a line below it."""
+    t = d['tabs'][0]['documentTab']; i = t['body']['content'][-1]['endIndex']; para = lambda a, b, els: {'startIndex': a, 'endIndex': b, 'paragraph': {'paragraphStyle': {'namedStyleType': 'NORMAL_TEXT'}, 'elements': els}}
+    t['body']['content'] += [para(i, i + 2, [{'startIndex': i, 'endIndex': i + 1, 'inlineObjectElement': {'inlineObjectId': name, 'textStyle': {}}},
+                                             {'startIndex': i + 1, 'endIndex': i + 2, 'textRun': {'content': '\n', 'textStyle': {}}}]),
+                             para(i + 2, i + 9, [{'startIndex': i + 2, 'endIndex': i + 9, 'textRun': {'content': 'Below.\n', 'textStyle': {}}}])]
+    t.setdefault('inlineObjects', {})[name] = {'inlineObjectProperties': {'embeddedObject': {'imageProperties': {'contentUri': link}, 'size': {}}}}
+    return d
+
+
+class PicturesOfTwoTabs(unittest.TestCase):
+    """A tab made with "Duplicate" in the Docs page has the picture IDs of its source tab, and the two tabs show
+    different pictures: screenshots in two languages. What a link shows is a letter here; no picture is read."""
+    SHOWS = {'live/en': 'A', 'scratch/en.png': 'A', 'live/ru': 'B', 'scratch/ru.png': 'B'}
+
+    def setUp(self):
+        self.g, self.dir, self.fetched = Google([]), tempfile.TemporaryDirectory(), []
+        en, ru = (with_picture(doc(['1. Screen', 'Text.'], t), 'kix.1', f'live/{l}') for l, t in (('en', 't.en'), ('ru', 't.ru')))
+        self.g.doc = dict(en, tabs=en['tabs'] + ru['tabs'])
+        self.built = {l: with_picture(doc(['1. Screen', 'Text.']), f'{l}.png', f'scratch/{l}.png') for l in ('en', 'ru')}
+        for where, name, new in ((S.gdoc, 'session', lambda write=True: self.g), (S.gdoc, 'call', lambda s, m, url, **kw: s.request(m, url, **kw)),
+                                 (S, 'picture', lambda link: self.fetched.append(link) or ((4, 3), self.SHOWS[link])), (S, 'pictures_differ', lambda a, b: a != b)):
+            p = unittest.mock.patch.object(where, name, new); p.start(); self.addCleanup(p.stop)
+        p = unittest.mock.patch.dict(sys.modules, {'PIL': unittest.mock.Mock()}); p.start(); self.addCleanup(p.stop)
+        self.addCleanup(self.dir.cleanup)
+
+    def preview(self, known):
+        """One preview; the memory comes back the way a caller keeps it between runs, as JSON."""
+        args = argparse.Namespace(cmd='plan', all=False, no_pages=True, pre=None, work=self.dir.name, shared=False, careful=False, overwrite=False)
+        job = {'doc': 'D', 'sections': [{'tab': 't.en', 'scratch': 'en'}, {'tab': 't.ru', 'scratch': 'ru'}], 'built': copy.deepcopy(self.built), 'knownPictures': known}
+        ok, lines = S.run_job(job, args)
+        return ok, '\n'.join(lines), json.loads(json.dumps(job['knownPictures']))
+
+    def test_the_same_ids_in_two_tabs_are_two_pictures(self):
+        ok, said, known = self.preview({})
+        self.assertTrue(ok, said); self.assertIn('Nothing to do.', said); self.assertEqual(len(self.fetched), 4)       # compared by what they show, once
+        for _ in range(2):
+            self.fetched.clear()
+            ok, said, known = self.preview(known)
+            self.assertTrue(ok, said); self.assertIn('Nothing to do.', said); self.assertNotIn('changed', said)
+            self.assertEqual(self.fetched, [])                                                                         # both are known now
+        self.assertEqual(known, {'t.en/kix.1': 'en.png', 't.ru/kix.1': 'ru.png'})
+
+    def test_a_picture_that_changed_in_one_tab_is_found_there_only(self):
+        _, _, known = self.preview({})
+        self.built['ru'] = with_picture(doc(['1. Screen', 'Text.']), 'ru-2.png', 'scratch/ru-2.png')
+        with unittest.mock.patch.dict(self.SHOWS, {'scratch/ru-2.png': 'C'}): ok, said, _ = self.preview(known)
+        self.assertFalse(ok); self.assertEqual(said.count(' changed'), 1); self.assertIn('t.ru: picture above', said)
+
+    def test_memory_from_before_tabs_were_told_apart_is_not_used(self):
+        ok, said, known = self.preview({'kix.1': 'ru.png'})
+        self.assertTrue(ok, said); self.assertEqual(len(self.fetched), 4)
+        self.assertEqual(known, {'t.en/kix.1': 'en.png', 't.ru/kix.1': 'ru.png'})
 
 
 class Highlights(unittest.TestCase):
