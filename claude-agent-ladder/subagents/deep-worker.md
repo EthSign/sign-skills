@@ -1,6 +1,6 @@
 ---
 name: deep-worker
-description: High tier (Opus, high effort). Use for delegated work that needs real reasoning - complex multi-file changes, debugging with an unclear root cause, migrations touching many call sites, and tasks where std-worker returned ESCALATE. Not for final verification (use verifier or cross-verifier).
+description: High tier (Opus, high effort). Use for delegated work that needs real reasoning - complex multi-file changes, debugging with an unclear root cause, migrations touching many call sites, open-ended design with interacting constraints, and tasks where std-worker returned ESCALATE. Not for final verification (use verifier or cross-verifier).
 model: opus
 effort: high
 disallowedTools: Agent, Monitor
