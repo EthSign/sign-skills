@@ -1,6 +1,6 @@
 # Codex Delegator
 
-Lets **Claude Code ask Codex for an independent review**, using the installed, authenticated Codex CLI. Supports exact committed diffs, frozen working-tree changes, code-grounded reviews of a document or question against an exact commit, and standalone plans. It does not edit code or publish reviews.
+Lets **Claude Code ask Codex for an independent review**, using the installed, authenticated Codex CLI. Supports exact committed diffs, frozen working-tree changes, code-grounded reviews of a document or question against an exact commit, and standalone plans. On Windows it can also have Codex carry out one bounded task in a disposable copy and return a patch; see [task mode](references/task-mode.md). It never edits your checkout or publishes anything.
 
 ## Requirements and installation
 
@@ -32,6 +32,7 @@ Run from this skill directory, or use an absolute script path. In PowerShell, in
 
 | Option | Behavior |
 | --- | --- |
+| `--mode` | `review` (default) or `task`. Task mode is Windows only, requires `--repo`, an objective, and `--run-directory`, and is described in [task mode](references/task-mode.md); the rest of this page is about reviews. |
 | `--base`, `--head` | Exact endpoint diff at resolved commit IDs; head defaults to HEAD. No automatic merge-base substitution. |
 | `--head` without `--base` | With `--repo` and an objective: **code-grounded** mode. Snapshots that exact commit with no diff so Codex can check a document or answer a question against the code. Never implied; `--repo` alone is refused. |
 | `--working-tree` | Tracked changes relative to HEAD plus nonignored untracked files, frozen into a snapshot directory. Cannot combine with `--base` or `--head`. |
@@ -97,6 +98,6 @@ So that Codex can still run read-only Git, the snapshot carries its own `.git`: 
 python3 -m unittest discover -s tests -v
 ```
 
-`scripts/delegator_core.py` is shared with `gemini-delegator`: run-directory claiming, snapshots, artifact publication, signal handling, process capture, and review validation live there, and `scripts/invoke-codex.py` holds only what is specific to the Codex CLI. The file is vendored so this directory still works when copied on its own. The two copies must stay byte-identical: edit one, copy it over the other, and run both suites. Each suite fails while the copies differ, and skips that check when the sibling skill is not present.
+`scripts/delegator_core.py` is shared with `gemini-delegator`: run-directory claiming, snapshots, artifact publication, signal handling, process capture, and review validation live there, and `scripts/invoke-codex.py` holds only what is specific to the Codex CLI. Task mode is in `scripts/codex_task.py` and `scripts/windows_job.py`. The file is vendored so this directory still works when copied on its own. The two copies must stay byte-identical: edit one, copy it over the other, and run both suites. Each suite fails while the copies differ, and skips that check when the sibling skill is not present.
 
 Use a Python 3.10+ interpreter (for example `python3.11` where the system `python3` is older). Tests use fake child processes and disposable Git repositories; they do not contact Codex or consume model allowance. On POSIX, four tests also run the wrapper as a separate process behind a fake `codex` on PATH and send it repeated SIGTERM or SIGHUP, including a SIGHUP the launcher had ignored. A real CLI dry-run verifies advertised flags but is not an authenticated end-to-end model test. See [CHANGELOG.md](CHANGELOG.md).

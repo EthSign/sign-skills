@@ -22,6 +22,31 @@ if args == ["--version"]:
     sys.exit(0)
 if args == ["login", "status"]:
     sys.exit(0 if os.environ.get("DELEGATOR_TEST_AUTH", "1") == "1" else 1)
+if args[0] == "app-server":
+    # Task mode asks twice: once with its permission profile left undefined, once with it defined.
+    settings = dict(value.split("=", 1) for flag, value in zip(args, args[1:]) if flag == "-c")
+    profile = json.loads(settings["default_permissions"])
+    defined = any(key.startswith(f"permissions.{profile}.") for key in settings)
+    if mode == "profile_unstructured":
+        print("unknown option")
+        sys.exit(1)
+    if not defined and mode != "profile_ignored":
+        print(json.dumps({"error": {"data": {"detail": f"default_permissions refers to undefined profile `{profile}`"}}}))
+        sys.exit(1)
+    if defined and mode == "profile_rejected":
+        print(json.dumps({"error": {"data": {"detail": "unsupported"}}}))
+        sys.exit(1)
+    print(json.dumps({"configRequirements": {}}))
+    sys.exit(0)
+if args[0] == "sandbox" and "--permission-profile" in args:
+    if mode == "task_sandbox_blocked":
+        print("blocked by policy", file=sys.stderr)
+        sys.exit(1)
+    if mode == "task_sandbox_open":
+        # No sandbox at all: run the real probe, which must notice.
+        sys.exit(subprocess.run(args[args.index("--") + 1:]).returncode)
+    print("SANDBOX_PROBE_OK")
+    sys.exit(0)
 if args[0] == "sandbox":
     # Stands in for the sandboxed shell that the Windows preflight runs in its own directory.
     if mode == "sandbox_blocked":
@@ -43,6 +68,44 @@ prompt = sys.stdin.read()
 if os.environ.get("DELEGATOR_TEST_PROMPT_COPY"):
     Path(os.environ["DELEGATOR_TEST_PROMPT_COPY"]).write_text(prompt, encoding="utf-8")
 print(json.dumps({"type": "thread.started", "thread_id": "offline-fixture"}), flush=True)
+task = any(value.startswith("default_permissions=") for value in args)
+if task:
+    here = Path.cwd()
+    assert here == Path(args[args.index("-C") + 1])
+    assert not [name for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE") if name in os.environ]
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    if mode == "task_rename":
+        (here / "a.txt").rename(here / "renamed.txt")
+    else:
+        (here / "a.txt").write_text("implemented\n", encoding="utf-8")
+        (here / "new 测试.bin").write_bytes(b"\x00\xffnew\n")
+    if mode == "task_ignored":
+        (here / ".gitignore").write_text("hidden*\n", encoding="utf-8")
+        (here / "hidden.txt").write_text("not in the patch", encoding="utf-8")
+    if mode == "task_git_state":
+        # Everything a task could do to its own Git state to hide an edit.
+        subprocess.run([*git, "update-index", "--assume-unchanged", "a.txt"], check=True)
+        subprocess.run([*git, "commit", "--quiet", "--allow-empty", "-m", "moved"], check=True)
+        with (here / ".git" / "info" / "exclude").open("a", encoding="utf-8") as exclude:
+            exclude.write("new*\n")
+    if mode == "task_nested":
+        (here / "inner").mkdir()
+        subprocess.run([*git, "init", "--quiet", "inner"], check=True)
+    if mode == "task_filter":
+        (here / ".gitattributes").write_text("* filter=trap\n", encoding="utf-8")
+    if mode == "task_background":
+        # The parent exits at once, so the parent chain to this writer is broken.
+        writer = ("import time, pathlib\nfor i in range(200):\n"
+                  "    pathlib.Path('ticks.txt').write_text(str(i)); time.sleep(0.05)")
+        subprocess.run([sys.executable, "-c", "import subprocess, sys; "
+                        f"subprocess.Popen([sys.executable, '-c', {writer!r}])"], check=True)
+        while not (here / "ticks.txt").exists():
+            time.sleep(0.05)
+    print(json.dumps({"type": "item.completed", "item": {"type": "file_change"}}), flush=True)
+    if mode == "task_timeout":
+        time.sleep(30)
+if mode == "review_file_change":
+    print(json.dumps({"type": "item.completed", "item": {"type": "file_change"}}), flush=True)
 if mode == "timeout_partial":
     destination = Path(sys.argv[sys.argv.index("--output-last-message") + 1])
     destination.write_text(json.dumps({"complete": False, "summary": "Partial evidence",
@@ -75,6 +138,9 @@ if mode == "source_committed":
         subprocess.run(["git", "-C", os.environ["DELEGATOR_TEST_COMMIT"], *command], check=True)
 if mode != "missing_final":
     result = {"complete": mode != "partial", "summary": "Offline fixture", "findings": [], "limitations": []}
+    if task:
+        result = {"complete": mode != "partial", "summary": "Offline task", "changed_files": ["a.txt"], "limitations": [],
+                  "tests": [{"command": "fixture", "outcome": "passed", "details": ""}]}
     if mode == "many_findings":
         result["findings"] = [{"priority": "P2", "file": "a.txt", "line": i + 1,
                                "title": "Fixture", "body": "Fixture only"} for i in range(12)]

@@ -1,11 +1,15 @@
 ---
 name: codex-delegator
-description: Ask the installed Codex CLI for an independent, read-only review from Claude Code. Use when the user asks to ask Codex, get a Codex second opinion, or have Codex review a code diff, a plan, or a document or question against the code at a commit. Not for editing, publishing, or autonomous review loops.
+description: Ask the installed Codex CLI for an independent, read-only review from Claude Code, or have it carry out one bounded coding task. Use when the user asks to ask Codex, get a Codex second opinion, or have Codex review a code diff, a plan, or a document or question against the code at a commit. On Windows, also use when the user asks to have Codex implement, fix, or test something itself; it works in a disposable copy and returns a patch. Not for publishing or autonomous loops.
 ---
 
 # Codex Delegator
 
 Use `scripts/invoke-codex.py` relative to this skill directory. This launches an independent Codex model, not a tool server. Claude remains responsible for scope, verification, and the final answer.
+
+## Review or task
+
+Review is the default and never edits anything. Use `--mode task` only when the user asked for Codex to make a change or run tests, and read [task mode](references/task-mode.md) first. If it is unclear which they want, review. Everything below describes reviews; the rules on polling, retries, acting on Codex's suggestions, and private artifacts apply to tasks too.
 
 ## Workflow
 

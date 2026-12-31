@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""One durable, read-only Codex review. Python 3.10+, standard library only."""
+"""One durable, read-only Codex review, or one explicit task in a disposable copy (--mode task).
+
+Python 3.10+, standard library only.
+"""
 from __future__ import annotations
 
 import json
@@ -12,9 +15,10 @@ import uuid
 
 # The vendored core beside this script, whatever else is importable.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import codex_task  # noqa: E402
 import delegator_core as core  # noqa: E402
 
-VERSION = "1.2.2"
+VERSION = "1.3.0"
 WINDOWS = os.name == "nt"
 # --ignore-user-config also drops the user's Windows sandbox choice. Without a backend, Codex rejects
 # every shell command under approval_policy=never, and the review cannot read its own patch.
@@ -62,7 +66,7 @@ def verify_windows_sandbox(executable, folder):
         raise ValueError(refused + "The test write was not refused by the sandbox: " + " ".join(lines[1:])[:2000])
 
 
-def read_events(path):
+def read_events(path, task=False):
     usage, threads, tools = [], [], {}
     completed = False
     errors = []
@@ -93,7 +97,7 @@ def read_events(path):
                     continue
                 item_kind = item["type"]
                 tools[item_kind] = tools.get(item_kind, 0) + 1
-                if item_kind in PROHIBITED_ITEMS:
+                if item_kind in PROHIBITED_ITEMS and not (task and item_kind == "file_change"):
                     errors.append({"unexpected_item": item_kind})
     valid_usage = any(isinstance(u, dict) and type(u.get("output_tokens")) is int
                       and u["output_tokens"] > 0 for u in usage)
@@ -113,7 +117,12 @@ class Codex(core.Provider):
     # Codex inspects through a read-only sandboxed shell, so history and blame are useful to it.
     snapshot_git = True
 
+    disabled_features = DISABLED_FEATURES
+    read_events = staticmethod(read_events)
+
     def add_arguments(self, parser):
+        parser.add_argument("--mode", choices=("review", "task"), default="review",
+                            help="Read-only review (default), or a task that edits a disposable copy of --head (Windows only)")
         parser.add_argument("--model", help="Explicit model ID; omitted means Codex's built-in default, not user config")
         parser.add_argument("--effort", choices=("low", "medium", "high", "xhigh"), default="medium")
         parser.add_argument("--codex-path", default="codex",
@@ -184,12 +193,17 @@ def arguments(argv=None):
 
 
 def run(args):
-    return core.run(PROVIDER, args)
+    return codex_task.run(PROVIDER, args) if args.mode == "task" else core.run(PROVIDER, args)
 
 
 def main(argv=None):
-    return core.main(PROVIDER, argv)
+    args = arguments(argv)
+    return codex_task.main(PROVIDER, args) if args.mode == "task" else core.main(PROVIDER, argv)
 
 
 if __name__ == "__main__":
+    # Task mode needs no signal handler: Ctrl+C already raises KeyboardInterrupt on Windows, and any
+    # other end of this process closes the job, which ends everything in it.
+    if arguments().mode == "task":
+        sys.exit(main())
     core.entry(PROVIDER)
