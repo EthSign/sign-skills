@@ -133,29 +133,49 @@ def is_link(path: Path) -> bool:
     )
 
 
+def lock_file(descriptor: int) -> None:
+    """Take a non-blocking OS lock; the system releases it if this process dies."""
+    if os.name == "nt":
+        import msvcrt
+
+        msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 @contextlib.contextmanager
 def exclusive(root: Path):
-    """Hold an OS lock for this target, so a second installer cannot take over a live journal."""
-    user = str(os.getuid()) if hasattr(os, "getuid") else "user"
-    key = digest(os.path.normcase(str(root.resolve())).encode("utf-8"))[:16]
-    lock = Path(tempfile.gettempdir()) / f"{NAME}-{user}-{key}.lock"
-    # The file stays behind on purpose: deleting a lock file another process has open would split the lock.
-    descriptor = os.open(lock, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    """Lock this target, so a second installer cannot take over a live journal."""
+    created = [directory for directory in (root, *root.parents) if not directory.exists()]
+    root.mkdir(parents=True, exist_ok=True)
+    lock = root / f"{NAME}.lock"
+    if is_link(lock):
+        raise ValueError(f"Refusing destination link or junction: {lock}")
+    descriptor = os.open(lock, os.O_RDWR | os.O_CREAT, 0o666)
     try:
         try:
-            if os.name == "nt":
-                import msvcrt
-
-                msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            raise RuntimeError(f"Another installer is already working on {root}") from exc
-        yield
+            lock_file(descriptor)
+            # The previous holder may have deleted the file between our open and our lock.
+            current = os.path.samestat(os.fstat(descriptor), os.stat(lock))
+        except OSError:
+            current = False
+        if not current:
+            raise RuntimeError(f"Another installer is already working on {root}")
+        try:
+            yield
+        finally:
+            if os.name != "nt":
+                lock.unlink(missing_ok=True)  # While still locked, so nobody can lock the deleted file unnoticed.
     finally:
         os.close(descriptor)
+        if os.name == "nt":
+            with contextlib.suppress(OSError):  # Windows refuses this while another process has it open.
+                lock.unlink()
+        for directory in created:
+            with contextlib.suppress(OSError):
+                directory.rmdir()
 
 
 @dataclass
@@ -267,21 +287,39 @@ def load_manifest(path: Path, layout: Layout, desired: dict[Path, bytes]) -> dic
     return validate_manifest(parsed, layout, desired)
 
 
-def write_atomic(path: Path, data: bytes) -> None:
+class FileChanged(RuntimeError):
+    """A destination no longer holds what the plan was based on."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(f"File changed during the operation and was left alone: {path}; rerun the same command")
+        self.pending: list[Change] = []
+
+
+def require_unchanged(path: Path, before: bytes | None) -> None:
+    if (path.read_bytes() if path.exists() else None) != before:
+        raise FileChanged(path)
+
+
+ANY = object()
+
+
+def write_atomic(path: Path, data: bytes, before: object = ANY) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as handle:
             temporary = Path(handle.name)
             handle.write(data)
+        if before is not ANY:
+            require_unchanged(path, before)  # As late as possible: after any backup and staging.
         os.replace(temporary, path)
     finally:
         if temporary is not None and temporary.exists():
             temporary.unlink()
 
 
-def recover_ownership(journal: Path, manifest: Path, layout: Layout, desired: dict[Path, bytes]) -> None:
-    """Reconcile ownership after an interrupted operation without overwriting user files."""
+def recover_ownership(journal: Path, manifest: Path, layout: Layout, desired: dict[Path, bytes]) -> set[str]:
+    """Reconcile ownership after an interrupted operation without overwriting user files; return what was owned before it."""
     try:
         record = json.loads(read_text(journal))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -311,6 +349,7 @@ def recover_ownership(journal: Path, manifest: Path, layout: Layout, desired: di
         manifest.unlink(missing_ok=True)
     journal.unlink()
     print("recovered: ownership from interrupted operation; user files were not replayed")
+    return set(before_files)
 
 
 @dataclass
@@ -322,11 +361,11 @@ class Change:
     backup: bool = False
 
 
-def prune_empty_managed_dirs(layout: Layout, managed: dict[Path, bytes]) -> None:
+def prune_empty_managed_dirs(layout: Layout, managed: set[str]) -> None:
     """Remove directories that held managed files and are now empty; never look at any other directory."""
     directories: set[Path] = set()
-    for path in managed:
-        directory = path.parent
+    for key in managed:
+        directory = (layout.root / key).parent
         while directory != layout.plugin.parent:
             directories.add(directory)
             directory = directory.parent
@@ -337,24 +376,25 @@ def prune_empty_managed_dirs(layout: Layout, managed: dict[Path, bytes]) -> None
 
 
 def execute(changes: list[Change], layout: Layout, dry_run: bool) -> None:
-    for change in changes:
+    for index, change in enumerate(changes):
         layout.check(change.path)
         print(f"{'would ' if dry_run else ''}{change.action}: {change.path}")
         if dry_run:
             continue
-        current = change.path.read_bytes() if change.path.exists() else None
-        if current != change.before:
-            raise RuntimeError(f"File changed during the operation and was left alone: {change.path}; "
-                               "rerun the same command")
-        if change.backup and current is not None:
-            backup = change.path.with_name(f"{change.path.name}.{uuid.uuid4().hex[:12]}.bak")
-            layout.check(backup)
-            write_atomic(backup, current)
-            print(f"backup: {backup}")
-        if change.data is None:
-            change.path.unlink(missing_ok=True)
-        else:
-            write_atomic(change.path, change.data)
+        try:
+            require_unchanged(change.path, change.before)
+            if change.backup and change.before is not None:
+                backup = change.path.with_name(f"{change.path.name}.{uuid.uuid4().hex[:12]}.bak")
+                layout.check(backup)
+                write_atomic(backup, change.before)
+                print(f"backup: {backup}")
+            if change.data is None:
+                change.path.unlink(missing_ok=True)
+            else:
+                write_atomic(change.path, change.data, change.before)
+        except FileChanged as exc:
+            exc.pending = changes[index:]
+            raise
 
 
 def maintain(
@@ -378,16 +418,16 @@ def _maintain(source: Path, layout: Layout, *, dry_run: bool, force: bool, verif
     layout.check(manifest_path)
     layout.check(journal_path)
 
-    recovered = journal_path.exists()
-    if recovered:
+    previously_owned: set[str] = set()
+    if journal_path.exists():
         if dry_run or verify:
             print("pending interrupted operation: run install or uninstall to recover ownership")
             return 1
-        recover_ownership(journal_path, manifest_path, layout, desired)
+        previously_owned = recover_ownership(journal_path, manifest_path, layout, desired)
 
     manifest = load_manifest(manifest_path, layout, desired)
     owned: dict[str, str] = dict(manifest["files"])  # type: ignore[arg-type]
-    installed_before = bool(owned) or recovered
+    previously_owned |= owned.keys()
     changes: list[Change] = []
     issues: list[str] = []
 
@@ -455,9 +495,18 @@ def _maintain(source: Path, layout: Layout, *, dry_run: bool, force: bool, verif
     if changes and not dry_run:
         journal = {"schema": 1, "before": manifest, "after": new_manifest}
         write_atomic(journal_path, (json.dumps(journal, indent=2, sort_keys=True) + "\n").encode("utf-8"))
-    execute(changes, layout, dry_run)
-    if uninstall and not dry_run and installed_before:
-        prune_empty_managed_dirs(layout, desired)
+    try:
+        execute(changes, layout, dry_run)
+    except FileChanged as exc:
+        # Files this run never wrote must not count as ours later, even if their bytes match the package.
+        for change in exc.pending:
+            key = layout.key(change.path)
+            if change.before is None and key not in manifest["files"]:
+                owned.pop(key, None)
+        write_atomic(journal_path, (json.dumps(journal, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+        raise
+    if uninstall and not dry_run:
+        prune_empty_managed_dirs(layout, previously_owned)
     if changes and not dry_run:
         journal_path.unlink()
     if not changes and not issues:

@@ -345,6 +345,57 @@ class InstallationTests(unittest.TestCase):
         self.assertIn("Another installer", result.stderr)
         self.assertFalse(self.target.exists())
 
+    def test_lock_does_not_depend_on_the_temporary_directory(self) -> None:
+        elsewhere = self.root / "other-temp"
+        elsewhere.mkdir()
+        environment = {**os.environ, **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(elsewhere))}
+        with installer.exclusive(self.layout.root):
+            result = subprocess.run(
+                [sys.executable, str(self.source / "scripts/install.py"), "--config-dir", str(self.target)],
+                capture_output=True, text=True, env=environment,
+            )
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(self.run_install(), 0)
+        self.assertFalse((self.target / f"{installer.NAME}.lock").exists())
+
+    def test_edit_saved_during_backup_is_not_overwritten(self) -> None:
+        self.worker().parent.mkdir(parents=True)
+        self.worker().write_bytes(b"first\n")
+        original = installer.write_atomic
+
+        def save_during_backup(path, data, *args):
+            original(path, data, *args)
+            if path.suffix == ".bak":
+                self.worker().write_bytes(b"second\n")
+
+        with mock.patch.object(installer, "write_atomic", side_effect=save_during_backup):
+            with self.assertRaisesRegex(RuntimeError, "changed during"):
+                self.run_install(force=True)
+        self.assertEqual(self.worker().read_bytes(), b"second\n")
+
+    def test_identical_file_created_by_someone_else_is_not_claimed_by_recovery(self) -> None:
+        original = installer.execute
+        data = self.layout.desired(self.source)[self.worker()]
+
+        def create_then_execute(changes, layout, dry_run):
+            self.worker().parent.mkdir(parents=True)
+            self.worker().write_bytes(data)
+            original(changes, layout, dry_run)
+
+        with mock.patch.object(installer, "execute", side_effect=create_then_execute):
+            with self.assertRaisesRegex(RuntimeError, "changed during"):
+                self.run_install()
+        self.assertEqual(self.run_install(uninstall=True), 0)
+        self.assertEqual(self.worker().read_bytes(), data)
+
+    def test_uninstall_after_interrupted_install_keeps_a_directory_it_never_used(self) -> None:
+        agents = self.layout.plugin / "agents"
+        agents.mkdir(parents=True)
+        self.interrupt_after(lambda change: change.path == self.layout.skill / "SKILL.md")
+        self.assertEqual(self.run_install(uninstall=True), 0)
+        self.assertTrue(agents.is_dir())
+        self.assertFalse(self.layout.skill.exists())
+
     def test_uninstall_interrupted_near_the_end_can_be_repeated_from_the_installed_copy(self) -> None:
         self.assertEqual(self.run_install(), 0)
         self.source = self.layout.skill
