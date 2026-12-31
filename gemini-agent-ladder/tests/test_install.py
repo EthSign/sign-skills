@@ -305,6 +305,18 @@ class InstallationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "link or junction"):
             installer.Layout.make(str(self.target), None)
 
+    def test_linked_project_directory_is_refused_before_anything_is_touched(self) -> None:
+        outside, project = self.root / "outside", self.root / "repository"
+        outside.mkdir()
+        project.mkdir()
+        other_lock = outside / f"{installer.NAME}.lock"
+        other_lock.write_text("not ours", encoding="utf-8")
+        self.link_directory(project / ".agents", outside)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(installer.main(["--project", str(project)]), 2)
+        self.assertIn("link or junction", err.getvalue())
+        self.assertEqual(other_lock.read_text(encoding="utf-8"), "not ours")
+
     def test_empty_target_argument_is_refused(self) -> None:
         for option in ("--project", "--config-dir"):
             with self.subTest(option=option), contextlib.redirect_stderr(io.StringIO()) as err, \
@@ -376,17 +388,22 @@ class InstallationTests(unittest.TestCase):
     def test_identical_file_created_by_someone_else_is_not_claimed_by_recovery(self) -> None:
         original = installer.execute
         data = self.layout.desired(self.source)[self.worker()]
+        self.worker().parent.mkdir(parents=True)
 
         def create_then_execute(changes, layout, dry_run):
-            self.worker().parent.mkdir(parents=True)
             self.worker().write_bytes(data)
             original(changes, layout, dry_run)
 
-        with mock.patch.object(installer, "execute", side_effect=create_then_execute):
-            with self.assertRaisesRegex(RuntimeError, "changed during"):
-                self.run_install()
-        self.assertEqual(self.run_install(uninstall=True), 0)
-        self.assertEqual(self.worker().read_bytes(), data)
+        for force in (False, True):
+            with self.subTest(force=force):
+                self.worker().unlink(missing_ok=True)
+                if force:
+                    self.worker().write_bytes(b"an unowned conflict\n")
+                with mock.patch.object(installer, "execute", side_effect=create_then_execute):
+                    with self.assertRaisesRegex(RuntimeError, "changed during"):
+                        self.run_install(force=force)
+                self.assertEqual(self.run_install(uninstall=True), 0)
+                self.assertEqual(self.worker().read_bytes(), data)
 
     def test_uninstall_after_interrupted_install_keeps_a_directory_it_never_used(self) -> None:
         agents = self.layout.plugin / "agents"

@@ -195,6 +195,8 @@ class Layout:
             if not proj.is_dir():
                 raise ValueError("--project must name an existing directory")
             root = proj / ".agents"
+            if is_link(root):
+                raise ValueError(f"Refusing destination link or junction: {root}")
         else:
             chosen = Path(config_dir).expanduser() if config_dir is not None else Path.home() / ".gemini" / "config"
             # Resolving first would hide a linked root from check().
@@ -501,7 +503,7 @@ def _maintain(source: Path, layout: Layout, *, dry_run: bool, force: bool, verif
         # Files this run never wrote must not count as ours later, even if their bytes match the package.
         for change in exc.pending:
             key = layout.key(change.path)
-            if change.before is None and key not in manifest["files"]:
+            if key not in manifest["files"]:
                 owned.pop(key, None)
         write_atomic(journal_path, (json.dumps(journal, indent=2, sort_keys=True) + "\n").encode("utf-8"))
         raise
