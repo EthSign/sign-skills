@@ -30,7 +30,7 @@ class RunnerTests(unittest.TestCase):
         self.root = Path(self.temp.name).resolve()
         self.prompt = self.root / "objective.txt"
         self.prompt.write_text("Review this small plan.", encoding="utf-8")
-        self.children, self.commands, self.stdin = [], [], []
+        self.children, self.commands, self.stdin, self.probes = [], [], [], []
         self.authenticated = True
         self.interrupt = False
         self.stderr = ""
@@ -43,8 +43,10 @@ class RunnerTests(unittest.TestCase):
 
     def fake_popen(self, command, **kwargs):
         # The resolved "codex" is sys.executable; route preflight and exec calls to the offline fixture.
-        if command[0] == sys.executable and command[1] in ("exec", "--version", "login"):
+        if command[0] == sys.executable and command[1] in ("exec", "--version", "login", "sandbox"):
             child = REAL_POPEN([sys.executable, str(FAKE), *command[1:]], **kwargs)
+            if command[1] == "sandbox":
+                self.probes.append(command)
             if command[1] == "exec" and command[2] != "--help":
                 self.commands.append(command)
                 self.stdin.append(kwargs.get("stdin"))
@@ -156,6 +158,36 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(meta["status"], "dry_run")
         self.assertFalse(meta["complete"])
+        self.assertEqual(self.children, [])
+
+    def test_windows_selects_a_sandbox_that_user_config_no_longer_supplies(self):
+        backend = 'windows.sandbox="mxc"'
+        with patch.object(runner, "WINDOWS", True):
+            code, meta, _ = self.invoke()
+        self.assertEqual(code, 0, meta)
+        self.assertTrue(meta["windows_sandbox_verified"])
+        self.assertIn('sandbox_mode="read-only"', self.probes[0])
+        for command in (self.probes[0], self.commands[0]):
+            self.assertEqual(command[command.index(backend) - 1], "-c")
+        self.assertEqual(self.commands[0][self.commands[0].index("--sandbox") + 1], "read-only")
+        with patch.object(runner, "WINDOWS", False):
+            code, meta, _ = self.invoke(name="posix")
+        self.assertEqual(code, 0, meta)
+        self.assertNotIn(backend, self.commands[1])
+        self.assertEqual(len(self.probes), 1)
+
+    def test_unusable_windows_sandbox_stops_before_a_model_call(self):
+        for mode, reason in (("sandbox_blocked", "blocked by policy"), ("sandbox_silent", "could not read"),
+                             ("sandbox_writable", "could write"),
+                             ("sandbox_write_error", "not refused by the sandbox: failed: disk full"), ("sandbox_hang", "timed out")):
+            with self.subTest(mode=mode), patch.object(runner, "WINDOWS", True), \
+                 patch.object(core, "PREFLIGHT_TIMEOUT", 3 if mode == "sandbox_hang" else core.PREFLIGHT_TIMEOUT):
+                code, meta, _ = self.invoke(mode, name=mode)
+                self.assertEqual(code, 1)
+                self.assertFalse(meta["codex_start_attempted"])
+                self.assertNotIn("windows_sandbox_verified", meta)
+                self.assertTrue(meta["cleanup_complete"])
+                self.assertIn(reason, meta["error"])
         self.assertEqual(self.children, [])
 
     def test_existing_run_directory_is_not_overwritten(self):
