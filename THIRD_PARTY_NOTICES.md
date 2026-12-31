@@ -31,3 +31,9 @@
 - New local implementation. No third-party code is copied or bundled.
 - `setup` installs `google-auth` (Apache-2.0), `requests` (Apache-2.0) and `Pillow` (MIT-CMU) from PyPI into a private environment on the user's computer. Poppler is installed by the user and called as a separate program.
 - Setup references are in [`google-doc-editor/README.md`](google-doc-editor/README.md).
+
+## Gemini Agent Ladder
+
+- New local Antigravity-native implementation inspired by Sign's `claude-agent-ladder` and `codex-agent-ladder` skills.
+- The subagent definitions, routing instructions, Python installer, and tests are newly implemented using only the Python standard library; no third-party runtime package or license grant is introduced.
+- Installation and validation details are documented in [`gemini-agent-ladder/README.md`](gemini-agent-ladder/README.md) and [`gemini-agent-ladder/references/installation.md`](gemini-agent-ladder/references/installation.md).

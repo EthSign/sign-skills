@@ -1,0 +1,4 @@
+interface:
+  display_name: "Gemini Agent Ladder"
+  short_description: "Antigravity-native tiered subagents, Orchestrator-aware routing, and independent verification"
+  default_prompt: "Use $gemini-agent-ladder to install, update, or verify the Antigravity-native Gemini 4 agent ladder plugin."
