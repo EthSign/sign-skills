@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.2.2 — 2026-12-31
+
+### Fixed
+
+- Reviews on Windows can read files again. `--ignore-user-config` also drops the user's `windows.sandbox` setting, and with no backend chosen Codex rejected every shell command under `approval_policy=never`, including reading the supplied patch. The run then ended `incomplete` after a paid call that had seen no code. The wrapper now selects the MXC backend itself. The read-only sandbox and every other control are unchanged, and so is the command on macOS and Linux.
+
+### Added
+
+- On Windows, preflight runs one command in that same sandbox before any model call: it must be able to read a file, and its attempt to write one must be refused with an access denial. If either check fails, or Codex or machine policy does not allow MXC, the run stops with the reason and no model is started. There is no fallback to another backend. `--dry-run` includes the check, and `windows_sandbox_verified` in the metadata records it. The check runs in the run's own temporary directory, so a failed cleanup is reported like any other.
+
+### Validation
+
+- 70 offline tests on Windows with Python 3.10: 64 passed and 6 were skipped. Two tests are new; they also run on macOS and Linux, where they have not been run yet. `test_inline_prompt_and_objective_validation` failed on Windows before this version because the test fixture read UTF-8 input in the system code page; the fixture is fixed.
+- Against `codex-cli 0.172.0` on Windows, without a model: with MXC the read-only sandbox read files, including a review patch, and refused a write; a committed-mode `--dry-run` passed.
+- Four real model reviews on Windows with `gpt-6.3-astra` completed and read their patches.
+- Not run for this version: macOS and Linux.
+
 ## 1.2.1 — 2026-12-15
 
 No change in behaviour. The vendored `scripts/delegator_core.py` moves to core 1.1.0 so that it stays byte-identical with the copy in `gemini-delegator` 1.2.0, and `core_version` in the metadata reads `1.1.0`.

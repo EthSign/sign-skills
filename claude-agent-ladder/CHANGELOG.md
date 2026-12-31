@@ -6,12 +6,13 @@ All notable changes to Claude Agent Ladder are documented here.
 
 ### Added
 
-- `frontier-worker` (Fable, high effort), the tier above `deep-worker`, for
-  open-ended or long-horizon slices and for `deep-worker` escalations. Fable
-  5.2 costs $8 / $40 per million tokens, down from $10 / $50, and Anthropic
-  recommends it when Opus 5.5 at higher effort still falls short.
-- `cross-verifier` (Opus, max effort), which checks work written on Fable, so
-  a risky change is still reviewed by a different model from its author.
+- `frontier-worker` (Fable, high effort), the tier `deep-worker` escalates
+  to, so that a different model makes the second attempt, and the starting
+  tier for slices that run unattended for hours. Anthropic recommends Fable
+  5.2 for long-horizon work and when Opus 5.6 at higher effort still falls
+  short.
+- `cross-verifier` (Opus, max effort), which checks work written on Sonnet or
+  Fable, so a risky change is reviewed by a different model from its author.
 - A fourth reason to delegate: a slice needs a stronger model than the session
   runs on.
 - `BLOCKED:` as a status separate from `ESCALATE:`, for missing access,
@@ -36,14 +37,22 @@ All notable changes to Claude Agent Ladder are documented here.
   edits, and planning itself. Delegate only for context, parallelism,
   independent verification, or capability.
 - A slice starts at the tier that fits it, so plainly hard work goes straight
-  to `deep-worker`.
+  to `deep-worker`, open-ended design included. Opus 5.6 scores above Fable
+  5.2 on the benchmarks Anthropic published with it, at half the token price,
+  so no hard slice starts on Fable for capability alone.
+- The `opus` and `sonnet` tiers run on Opus 5.6 and Sonnet 5.6 from Claude
+  Code 2.1.354. No model alias or effort level changed. The README's reasons
+  for each tier now cite the scores and costs per run that Anthropic
+  published for the 5.6 models.
 - Nesting is one level. `std-worker` and `deep-worker` can no longer spawn
   agents. `frontier-worker`, `verifier`, and `cross-verifier` may spawn
   `scout`, `explorer`, or `Explore`.
-- `verifier` is for risky or hard-to-check changes written on Sonnet or Opus,
-  not every change.
-- Claude Code 2.1.321 or newer is required, because older builds resolve the
-  `fable` alias to Fable 5.1.
+- `verifier` is for risky or hard-to-check changes written on Opus, not every
+  change. Work written on Sonnet goes to `cross-verifier`: at max effort Opus
+  5.6 scores higher than Fable 5.2 for about a third of the cost per run.
+- Claude Code 2.1.354 or newer is required for Opus 5.6 and Sonnet 5.6.
+  Builds from 2.1.321 still run the ladder on the 5.5 models; older builds
+  also resolve the `fable` alias to Fable 5.1.
 - A search or context tool named in a project's CLAUDE.md or AGENTS.md is used
   first by the main session.
 - Read-only mechanical Workflow stages use `scout`. Other mechanical stages
