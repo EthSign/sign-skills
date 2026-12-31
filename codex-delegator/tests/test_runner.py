@@ -178,13 +178,15 @@ class RunnerTests(unittest.TestCase):
 
     def test_unusable_windows_sandbox_stops_before_a_model_call(self):
         for mode, reason in (("sandbox_blocked", "blocked by policy"), ("sandbox_silent", "could not read"),
-                             ("sandbox_writable", "could write"), ("sandbox_hang", "timed out")):
+                             ("sandbox_writable", "could write"),
+                             ("sandbox_write_error", "not refused by the sandbox: failed: disk full"), ("sandbox_hang", "timed out")):
             with self.subTest(mode=mode), patch.object(runner, "WINDOWS", True), \
                  patch.object(core, "PREFLIGHT_TIMEOUT", 3 if mode == "sandbox_hang" else core.PREFLIGHT_TIMEOUT):
                 code, meta, _ = self.invoke(mode, name=mode)
                 self.assertEqual(code, 1)
                 self.assertFalse(meta["codex_start_attempted"])
                 self.assertNotIn("windows_sandbox_verified", meta)
+                self.assertTrue(meta["cleanup_complete"])
                 self.assertIn(reason, meta["error"])
         self.assertEqual(self.children, [])
 

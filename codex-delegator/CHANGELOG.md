@@ -8,13 +8,14 @@
 
 ### Added
 
-- On Windows, preflight runs one command in that same sandbox before any model call: it must be able to read a file and must not be able to write one. If either check fails, or Codex or machine policy does not allow MXC, the run stops with the reason and no model is started. There is no fallback to another backend. `--dry-run` includes the check, and `windows_sandbox_verified` in the metadata records it.
+- On Windows, preflight runs one command in that same sandbox before any model call: it must be able to read a file, and its attempt to write one must be refused with an access denial. If either check fails, or Codex or machine policy does not allow MXC, the run stops with the reason and no model is started. There is no fallback to another backend. `--dry-run` includes the check, and `windows_sandbox_verified` in the metadata records it. The check runs in the run's own temporary directory, so a failed cleanup is reported like any other.
 
 ### Validation
 
-- 70 offline tests on Windows with Python 3.12: 63 passed, 6 were skipped, and `test_inline_prompt_and_objective_validation` failed. That test fails the same way without this change. Two tests are new; they also run on macOS and Linux, where they have not been run yet.
+- 70 offline tests on Windows with Python 3.10: 64 passed and 6 were skipped. Two tests are new; they also run on macOS and Linux, where they have not been run yet. `test_inline_prompt_and_objective_validation` failed on Windows before this version because the test fixture read UTF-8 input in the system code page; the fixture is fixed.
 - Against `codex-cli 0.172.0` on Windows, without a model: with MXC the read-only sandbox read files, including a review patch, and refused a write; a committed-mode `--dry-run` passed.
-- Not run for this version: a real model review, macOS, and Linux.
+- Four real model reviews on Windows with `gpt-6.3-astra` completed and read their patches.
+- Not run for this version: macOS and Linux.
 
 ## 1.2.1 — 2026-12-15
 

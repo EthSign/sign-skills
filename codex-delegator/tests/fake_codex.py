@@ -33,10 +33,12 @@ if args[0] == "sandbox":
         Path("written.txt").write_text("x", encoding="utf-8")
     if mode != "sandbox_silent":
         print(Path("evidence.txt").read_text(encoding="ascii"))
+        print({"sandbox_writable": "written", "sandbox_write_error": "failed: disk full"}.get(mode, "denied"))
     sys.exit(0)
 assert args[0] == "exec", args
 if mode == "no_stdin":
     time.sleep(30)
+sys.stdin.reconfigure(encoding="utf-8")  # The wrapper sends UTF-8; Windows defaults to the ANSI code page.
 prompt = sys.stdin.read()
 if os.environ.get("DELEGATOR_TEST_PROMPT_COPY"):
     Path(os.environ["DELEGATOR_TEST_PROMPT_COPY"]).write_text(prompt, encoding="utf-8")

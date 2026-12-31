@@ -2,7 +2,6 @@
 """One durable, read-only Codex review. Python 3.10+, standard library only."""
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 from pathlib import Path
@@ -35,36 +34,32 @@ def resolve_codex(name):
     return core.resolve_executable(name, "Codex", "--codex-path")
 
 
-
-def verify_windows_sandbox(executable):
-    """Prove, without a model, that the review's sandbox can read files and cannot write them."""
+def verify_windows_sandbox(executable, folder):
+    """Prove, without a model, that the review's sandbox can read files and refuses to write them."""
     refused = "The read-only Windows sandbox check failed; no model was started. "
-    folder = Path(tempfile.mkdtemp(prefix="codex-delegator-probe-"))
-    evidence, written = folder / "evidence.txt", folder / "written.txt"
+    folder.mkdir()
     # Only a real read can report the token: it is never on the command line.
     token = uuid.uuid4().hex
+    (folder / "evidence.txt").write_text(token, encoding="ascii")
     shell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    # Only an access denial counts: a full disk also leaves no file, and proves nothing about the sandbox.
+    script = ("Get-Content evidence.txt; try { Set-Content written.txt x -ErrorAction Stop; 'written' } "
+              "catch [UnauthorizedAccessException] { 'denied' } catch { 'failed: ' + $_.Exception.Message }; exit 0")
     command = [executable, "sandbox", "-c", 'sandbox_mode="read-only"', *WINDOWS_SANDBOX, "--",
-               str(shell), "-NoProfile", "-NonInteractive", "-Command",
-               "Get-Content evidence.txt; Set-Content written.txt x -ErrorAction SilentlyContinue; exit 0"]
+               str(shell), "-NoProfile", "-NonInteractive", "-Command", script]
     try:
-        evidence.write_text(token, encoding="ascii")
         probe = core.run_capture(command, timeout=core.PREFLIGHT_TIMEOUT, cwd=folder)
-        wrote = written.exists()
     except subprocess.TimeoutExpired as exc:
         raise ValueError(refused + "It timed out.") from exc
-    finally:
-        # Best effort: a leftover probe file must not decide whether a review can run.
-        with contextlib.suppress(OSError):
-            evidence.unlink(missing_ok=True)
-            written.unlink(missing_ok=True)
-            folder.rmdir()
-    if wrote:
+    lines = probe.stdout.decode("utf-8", "replace").splitlines()
+    if (folder / "written.txt").exists() or lines[1:] == ["written"]:
         raise ValueError(refused + "A sandboxed command could write a file.")
-    if probe.returncode or probe.stdout.decode("utf-8", "replace").strip() != token:
+    if probe.returncode or lines[:1] != [token]:
         detail = probe.stderr.decode("utf-8", "replace").strip()[:2000]
         raise ValueError(refused + "A sandboxed command could not read a file; Codex must support the MXC "
                          "sandbox and machine policy must allow it." + (" " + detail if detail else ""))
+    if lines[1:] != ["denied"]:
+        raise ValueError(refused + "The test write was not refused by the sandbox: " + " ".join(lines[1:])[:2000])
 
 
 def read_events(path):
@@ -141,8 +136,11 @@ class Codex(core.Provider):
         state.meta["authenticated"] = auth.returncode == 0
         if auth.returncode and not state.args.dry_run:
             raise ValueError("Codex CLI is not authenticated. Run codex login interactively, then request a new run.")
+
+    def prepare(self, state):
         if WINDOWS:
-            verify_windows_sandbox(executable)
+            # Inside the run's own temporary directory, so the run also reports a failed cleanup.
+            verify_windows_sandbox(state.executable, state.temporary / "sandbox-check")
             state.meta["windows_sandbox_verified"] = True
 
     def evidence(self, state, diff):
