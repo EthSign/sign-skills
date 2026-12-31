@@ -1,6 +1,6 @@
 ---
 name: claude-agent-ladder
-description: Install, update, verify, or remove the Claude agent ladder, a set of tiered Claude Code subagents (scout, explorer, planner, fast-worker, std-worker, deep-worker, verifier) that route each delegated task to the cheapest model and effort that can do it, plus the routing rules that go with them in the user's global CLAUDE.md. Use when the user asks to set up, update, check, or uninstall the Claude agent ladder or tiered subagents. Claude Code only.
+description: Install, update, verify, or remove the Claude agent ladder, a set of tiered Claude Code subagents (scout, explorer, std-worker, deep-worker, frontier-worker, verifier, cross-verifier) that route each delegated task to the cheapest model and effort that can do it, plus the routing rules that go with them in the user's global CLAUDE.md. Use when the user asks to set up, update, check, or uninstall the Claude agent ladder or tiered subagents. Claude Code only.
 ---
 
 # Claude Agent Ladder
@@ -32,13 +32,13 @@ The installer is idempotent. Rerunning it after pulling a newer version of this 
 
 ## Verify
 
-Spawning each tier and asking for its model confirms the definitions load. This makes a few small, billed model calls, so run it only when the user asks for verification:
+Spawning each tier and asking for its model confirms the definitions load. This makes one billed model call per tier, two of them on Fable, and one recorded run cost $1.71, so run it only when the user asks for verification:
 
 ```bash
-claude -p "Use the Agent tool to spawn these subagent types concurrently in one message: scout, explorer, planner, fast-worker, std-worker, deep-worker, verifier. Give each the prompt: 'Do not call tools. Reply with exactly one line: MODEL=<the model your system prompt says you are powered by>'. Report each reply as '<type>: <reply>', one per line." --max-turns 4
+claude -p "Use the Agent tool to spawn these subagent types concurrently in one message: scout, explorer, std-worker, deep-worker, frontier-worker, verifier, cross-verifier. Give each the prompt: 'Do not call tools. Reply with exactly one line: MODEL=<the model your system prompt says you are powered by>'. Report each reply as '<type>: <reply>', one per line." --max-turns 4
 ```
 
-Compare the result with the model table in `README.md`. A tier reporting an older model means the installed Claude Code maps that alias to an older release; updating Claude Code fixes it.
+Compare the result with the model table in `README.md`. A tier reporting an older model means its alias resolves to an older release. Compare `claude --version` with the versions below: if it is older, updating Claude Code fixes it; if it is current, check the account, provider, and `ANTHROPIC_DEFAULT_*_MODEL` settings instead. `explorer`, `std-worker`, `deep-worker`, or `cross-verifier` reporting a 5.5 model means Claude Code is older than 2.1.354, or the account or provider keeps the earlier version; the Requirements section of `README.md` lists those cases. `frontier-worker` or `verifier` reporting Fable 5.1 means Claude Code is older than 2.1.321.
 
 ## Uninstall
 

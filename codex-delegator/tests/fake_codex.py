@@ -23,94 +23,93 @@ if args == ["--version"]:
 if args == ["login", "status"]:
     sys.exit(0 if os.environ.get("DELEGATOR_TEST_AUTH", "1") == "1" else 1)
 if args[0] == "app-server":
-    overrides = dict(value.split("=", 1) for i, value in enumerate(args) if i and args[i - 1] == "-c")
-    profile = json.loads(overrides["default_permissions"])
-    defined = any(key.startswith("permissions." + profile + ".") for key in overrides)
-    if mode == "task_permission_malformed":
-        print("invalid startup response")
+    assert not list(Path(os.environ["CODEX_HOME"]).iterdir())  # No user configuration, as in the run.
+    # Task mode asks twice: once with its permission profile left undefined, once with it defined.
+    settings = dict(value.split("=", 1) for flag, value in zip(args, args[1:]) if flag == "-c")
+    profile = json.loads(settings["default_permissions"])
+    defined = any(key.startswith(f"permissions.{profile}.") for key in settings)
+    if mode == "profile_unstructured":
+        print("unknown option")
         sys.exit(1)
-    if not defined and mode != "task_permission_fallback":
-        detail = f"default_permissions refers to undefined profile `{profile}`"
-        if mode == "task_permission_unrelated_error":
-            detail = "an unrelated configuration error"
-        print(json.dumps({"error": {"data": {"reason": "configLoad", "detail": detail}}}))
+    if not defined and mode != "profile_ignored":
+        print(json.dumps({"error": {"data": {"detail": f"default_permissions refers to undefined profile `{profile}`"}}}))
         sys.exit(1)
-    if defined and mode == "task_permission_rejected":
-        print(json.dumps({"error": {"data": {"reason": "configLoad", "detail": "unsupported profile"}}}))
+    if defined and mode == "profile_rejected":
+        print(json.dumps({"error": {"data": {"detail": "unsupported"}}}))
         sys.exit(1)
-    print(json.dumps({"appServerVersion": "0.0.0-offline", "configRequirements": {}}))
+    print(json.dumps({"configRequirements": {}}))
+    sys.exit(0)
+if args[0] == "sandbox" and "--permission-profile" in args:
+    if mode == "task_sandbox_blocked":
+        print("blocked by policy", file=sys.stderr)
+        sys.exit(1)
+    if mode == "task_sandbox_open":
+        # No sandbox at all: run the real probe, which must notice.
+        sys.exit(subprocess.run(args[args.index("--") + 1:]).returncode)
+    print("SANDBOX_PROBE_OK")
     sys.exit(0)
 if args[0] == "sandbox":
-    if mode == "task_sandbox_blocked":
-        print("native MXC is unavailable", file=sys.stderr)
+    # Stands in for the sandboxed shell that the Windows preflight runs in its own directory.
+    if mode == "sandbox_blocked":
+        print("rejected: blocked by policy", file=sys.stderr)
         sys.exit(1)
-    if mode != "task_sandbox_missing_marker":
-        print("SANDBOX_PROBE_OK")
+    if mode == "sandbox_hang":
+        time.sleep(30)
+    if mode == "sandbox_writable":
+        Path("written.txt").write_text("x", encoding="utf-8")
+    if mode != "sandbox_silent":
+        print(Path("evidence.txt").read_text(encoding="ascii"))
+        print({"sandbox_writable": "written", "sandbox_write_error": "failed: disk full"}.get(mode, "denied"))
     sys.exit(0)
 assert args[0] == "exec", args
 if mode == "no_stdin":
     time.sleep(30)
-prompt = sys.stdin.buffer.read().decode("utf-8")
+sys.stdin.reconfigure(encoding="utf-8")  # The wrapper sends UTF-8; Windows defaults to the ANSI code page.
+prompt = sys.stdin.read()
 if os.environ.get("DELEGATOR_TEST_PROMPT_COPY"):
     Path(os.environ["DELEGATOR_TEST_PROMPT_COPY"]).write_text(prompt, encoding="utf-8")
-if mode.startswith("routing"):
-    workspace = Path(args[args.index("-C") + 1])
-    if mode == "routing_changed":
-        (workspace / "a.txt").write_text("partial work\n", encoding="utf-8")
-    elif mode == "routing_ignored":
-        (workspace / "ignored.tmp").write_text("ignored output\n", encoding="utf-8")
-    elif mode == "routing_scratch":
-        (Path(os.environ["TMPDIR"]) / "partial.txt").write_text("scratch output", encoding="utf-8")
-    elif mode == "routing_index":
-        (workspace / "a.txt").write_text("staged work\n", encoding="utf-8")
-        subprocess.run(["git", "-C", str(workspace), "add", "a.txt"], check=True)
-        (workspace / "a.txt").write_text("before\n", encoding="utf-8")
-    elif mode == "routing_final":
-        Path(args[args.index("--output-last-message") + 1]).write_text("{}", encoding="utf-8")
-    lines = (Path(__file__).parent / "routing-failure.jsonl").read_text(encoding="utf-8").splitlines()
-    connection_error = os.environ.get("DELEGATOR_TEST_CONNECTION_ERROR")
-    if connection_error is not None:
-        # Synthetic preserved-cause terminal stream for wrapper lifecycle tests.
-        # Real 0.165 HTTP fallback can erase that cause; model that separately.
-        events = [json.loads(lines[0]), json.loads(lines[1]), {"type": "turn.started"},
-                  {"type": "error", "message": "Reconnecting... 2/5 (" + connection_error + ")"}]
-        http_error = os.environ.get("DELEGATOR_TEST_HTTP_FALLBACK_ERROR")
-        if http_error is not None:
-            events.extend([
-                {"type": "item.completed", "item": {"id": "fallback", "type": "error", "message":
-                 "Falling back from WebSockets to HTTPS transport. " + connection_error}},
-                {"type": "error", "message": "Reconnecting... 1/5 (" + http_error + ")"}])
-        final_error = http_error if http_error is not None else connection_error
-        events.extend([{"type": "error", "message": final_error},
-                       {"type": "turn.failed", "error": {"message": final_error}}])
-        lines = [json.dumps(event) for event in events]
-    for line in lines[:-1]:
-        print(line, flush=True)
-    if os.environ.get("DELEGATOR_TEST_ROUTING_EXTRA"):
-        print(os.environ["DELEGATOR_TEST_ROUTING_EXTRA"], flush=True)
-    print(lines[-1], flush=True)
-    if mode == "routing_malformed":
-        print('{"type":', end="", flush=True)
-    if mode == "routing_timeout":
-        time.sleep(30)
-    print("routing fixture stderr", file=sys.stderr, flush=True)
-    sys.exit(1)
 print(json.dumps({"type": "thread.started", "thread_id": "offline-fixture"}), flush=True)
 task = any(value.startswith("default_permissions=") for value in args)
 if task:
-    workspace = Path(args[args.index("-C") + 1])
-    assert workspace == Path.cwd()
-    assert (workspace / "a.txt").read_text(encoding="utf-8") == "before\n"
-    (workspace / "a.txt").write_text("implemented\n", encoding="utf-8")
-    (workspace / "new 测试.bin").write_bytes(b"\x00\xffnew\n")
-    print(json.dumps({"type": "item.completed", "item": {"type": "file_change"}}), flush=True)
+    here = Path.cwd()
+    assert here == Path(args[args.index("-C") + 1])
+    assert not [name for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE") if name in os.environ]
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    if mode == "task_rename":
+        (here / "a.txt").rename(here / "renamed.txt")
+    else:
+        (here / "a.txt").write_text("implemented\n", encoding="utf-8")
+        (here / "new 测试.bin").write_bytes(b"\x00\xffnew\n")
+    if mode == "task_case":
+        (here / "Sub").rename(here / "sub")
+        (here / "sub" / "Widget.txt").rename(here / "sub" / "widget.txt")
+    if mode == "task_junction":
+        (here / ".gitignore").write_text("linked\n", encoding="utf-8")
+        subprocess.run(["cmd", "/c", "mklink", "/J", "linked", os.environ["DELEGATOR_TEST_OUTSIDE"]],
+                       check=True, stdout=subprocess.DEVNULL)
+    if mode == "task_ignored":
+        (here / ".gitignore").write_text("hidden*\n", encoding="utf-8")
+        (here / "hidden.txt").write_text("not in the patch", encoding="utf-8")
+    if mode == "task_git_state":
+        # Everything a task could do to its own Git state to hide an edit.
+        subprocess.run([*git, "update-index", "--assume-unchanged", "a.txt"], check=True)
+        subprocess.run([*git, "commit", "--quiet", "--allow-empty", "-m", "moved"], check=True)
+        with (here / ".git" / "info" / "exclude").open("a", encoding="utf-8") as exclude:
+            exclude.write("new*\n")
+    if mode == "task_nested":
+        (here / "inner").mkdir()
+        subprocess.run([*git, "init", "--quiet", "inner"], check=True)
+    if mode == "task_filter":
+        (here / ".gitattributes").write_text("* filter=trap\n", encoding="utf-8")
     if mode == "task_background":
-        subprocess.Popen([sys.executable, "-c",
-                          "import time; from pathlib import Path; time.sleep(3); "
-                          "Path('a.txt').write_text('late background write\\n', encoding='utf-8')"])
-    if mode == "task_temp_probe":
-        assert os.environ["TMP"] == os.environ["TEMP"] == os.environ["TMPDIR"]
-        (Path(os.environ["TMPDIR"]) / "probe.txt").write_text("scratch works", encoding="utf-8")
+        # The parent exits at once, so the parent chain to this writer is broken.
+        writer = ("import time, pathlib\nfor i in range(200):\n"
+                  "    pathlib.Path('ticks.txt').write_text(str(i)); time.sleep(0.05)")
+        subprocess.run([sys.executable, "-c", "import subprocess, sys; "
+                        f"subprocess.Popen([sys.executable, '-c', {writer!r}])"], check=True)
+        while not (here / "ticks.txt").exists():
+            time.sleep(0.05)
+    print(json.dumps({"type": "item.completed", "item": {"type": "file_change"}}), flush=True)
     if mode == "task_timeout":
         time.sleep(30)
 if mode == "review_file_change":
@@ -122,6 +121,11 @@ if mode == "timeout_partial":
     print('{"type":', end="", flush=True)
 if mode in ("timeout", "timeout_partial"):
     time.sleep(30)
+if mode == "held":
+    # Stays running until the test releases it, then succeeds.
+    release, deadline = Path(os.environ["DELEGATOR_TEST_RELEASE"]), time.monotonic() + 30
+    while not release.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
 if mode == "malformed":
     print("not JSON", flush=True)
 if mode == "null_item":
@@ -136,13 +140,15 @@ if mode != "missing_turn":
         "input_tokens": 100, "cached_input_tokens": 20, "output_tokens": 0 if mode == "zero_usage" else 50}}))
 if mode == "source_changed":
     Path(os.environ["DELEGATOR_TEST_SOURCE"]).write_text("changed during review", encoding="utf-8")
+if mode == "source_committed":
+    # HEAD moves while the working tree's content stays exactly as it was frozen.
+    for command in (["add", "--all"], ["commit", "--quiet", "-m", "committed during review"]):
+        subprocess.run(["git", "-C", os.environ["DELEGATOR_TEST_COMMIT"], *command], check=True)
 if mode != "missing_final":
     result = {"complete": mode != "partial", "summary": "Offline fixture", "findings": [], "limitations": []}
     if task:
-        result = {"complete": mode != "partial", "summary": "Implemented fixture",
-                  "changed_files": ["a.txt", "new 测试.bin"],
-                  "tests": [{"command": "fixture-check", "outcome": "passed", "details": "Fixture only"}],
-                  "limitations": []}
+        result = {"complete": mode != "partial", "summary": "Offline task", "changed_files": ["a.txt"], "limitations": [],
+                  "tests": [{"command": "fixture", "outcome": "passed", "details": ""}]}
     if mode == "many_findings":
         result["findings"] = [{"priority": "P2", "file": "a.txt", "line": i + 1,
                                "title": "Fixture", "body": "Fixture only"} for i in range(12)]
@@ -150,6 +156,30 @@ if mode != "missing_final":
         # Report what the code-grounded snapshot actually contains.
         snapshot = next(line.split(": ", 1)[1] for line in prompt.splitlines() if line.startswith("Snapshot: "))
         result["summary"] = (Path(snapshot) / "a.txt").read_text(encoding="utf-8")
+    if mode in ("list_snapshot", "git_in_snapshot"):
+        snapshot = Path(next(line.split(": ", 1)[1] for line in prompt.splitlines() if line.startswith("Snapshot: ")))
+    if mode == "list_snapshot":
+        files = [path for path in sorted(snapshot.rglob("*")) if path.is_file() and ".git" not in path.relative_to(snapshot).parts]
+        result["summary"] = json.dumps({
+            "files": {path.relative_to(snapshot).as_posix(): path.read_text(encoding="utf-8") for path in files},
+            "executable": [path.relative_to(snapshot).as_posix() for path in files if path.stat().st_mode & 0o100]})
+    if mode == "git_in_snapshot":
+        # What a sandboxed reviewer can learn by running read-only Git inside the snapshot.
+        def inspect(*command):
+            return subprocess.run(["git", "-C", str(snapshot), *command], check=True, capture_output=True, text=True).stdout
+        result["summary"] = json.dumps({
+            "log": inspect("log", "--format=%s").splitlines(),
+            "status": inspect("status", "--short").splitlines(),
+            "show_base": inspect("show", "HEAD~1:a.txt"),
+            "remotes": inspect("remote").splitlines(),
+            "refs": inspect("for-each-ref", "--format=%(refname)").splitlines(),
+            "git_directory_inside_snapshot": Path(inspect("rev-parse", "--absolute-git-dir").strip()).resolve()
+                                             == (snapshot / ".git").resolve()})
+    if mode == "surrogate":
+        # A lone surrogate is valid JSON but cannot be encoded as UTF-8 text.
+        result["summary"] = "looks fine \ud83d"
+    if mode == "git_environment":
+        result["summary"] = ",".join(sorted(key for key in os.environ if key in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")))
     if mode == "document_finding":
         result["findings"] = [
             {"priority": "P2", "file": "", "line": 0, "title": "Document claim", "body": "No code location"},

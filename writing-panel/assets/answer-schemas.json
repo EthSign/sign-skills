@@ -1,0 +1,143 @@
+{
+ "reader": {
+  "type": "object",
+  "properties": {
+   "said_back": {
+    "type": "string",
+    "description": "Two or three sentences, in your own words: what this is, and what you or your institution would gain from it. Write what came across, not what you think was intended."
+   },
+   "written_for": {
+    "type": "string",
+    "description": "Who the page seems to be written for, and what in the text makes you think so."
+   },
+   "asks_of_me": {
+    "type": "string",
+    "description": "What the page asks you to do or decide. Say \"nothing I could find\" if that is the case."
+   },
+   "would_act": {
+    "type": "boolean",
+    "description": "Would you take the next step the page asks for or implies?"
+   },
+   "would_act_why": {
+    "type": "string"
+   },
+   "unanswered_questions": {
+    "type": "array",
+    "items": {
+     "type": "string"
+    },
+    "description": "Questions a person in your seat arrives with that the page does not answer. Most pressing first."
+   },
+   "findings": {
+    "type": "array",
+    "maxItems": 8,
+    "items": {
+     "type": "object",
+     "properties": {
+      "quote": {
+       "type": "string",
+       "description": "The exact sentence or phrase, copied character for character from the text. For something missing, the sentence nearest to where it belongs, or an empty string."
+      },
+      "kind": {
+       "type": "string",
+       "enum": [
+        "lost me",
+        "do not believe it",
+        "missing",
+        "reads oddly",
+        "could go"
+       ]
+      },
+      "problem": {
+       "type": "string",
+       "description": "What goes wrong for you as this reader, in one or two sentences."
+      },
+      "direction": {
+       "type": "string",
+       "description": "Which way a fix lies, in a few words. Not replacement wording."
+      }
+     },
+     "required": [
+      "quote",
+      "kind",
+      "problem",
+      "direction"
+     ]
+    }
+   },
+   "extra_answers": {
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "question": {
+       "type": "string"
+      },
+      "answer": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "question",
+      "answer"
+     ]
+    }
+   }
+  },
+  "required": [
+   "said_back",
+   "written_for",
+   "asks_of_me",
+   "would_act",
+   "would_act_why",
+   "unanswered_questions",
+   "findings",
+   "extra_answers"
+  ]
+ },
+ "mark": {
+  "type": "object",
+  "properties": {
+   "read_smoothly": {
+    "type": "boolean",
+    "description": "True if the page as a whole read smoothly for this reader."
+   },
+   "marks": {
+    "type": "array",
+    "maxItems": 15,
+    "items": {
+     "type": "object",
+     "properties": {
+      "quote": {
+       "type": "string",
+       "description": "The exact words from the text, a sentence or less, copied character for character."
+      },
+      "kind": {
+       "type": "string",
+       "enum": [
+        "read twice",
+        "lost the thread",
+        "odd wording",
+        "repeats",
+        "could be plainer"
+       ]
+      },
+      "tripped": {
+       "type": "string",
+       "description": "What tripped you, in a few words. No replacement wording."
+      }
+     },
+     "required": [
+      "quote",
+      "kind",
+      "tripped"
+     ]
+    }
+   }
+  },
+  "required": [
+   "read_smoothly",
+   "marks"
+  ]
+ }
+}
