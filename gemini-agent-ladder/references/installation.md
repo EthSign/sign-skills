@@ -48,7 +48,7 @@ agy plugin validate --strict ~/.gemini/config/plugins/gemini-agent-ladder
 
 ## Updates and conflicts
 
-Rerun `scripts/install.py` from an updated copy of the package to upgrade. The installer replaces files only when their current SHA-256 matches the last managed version recorded in the manifest. Pre-existing identical files created outside the installer are accepted without taking ownership. Locally edited or conflicting files are skipped and reported.
+Rerun `scripts/install.py` from an updated copy of the package to upgrade. Running the installed copy cannot upgrade anything; it reports files edited in place as customized and keeps them. The installer replaces files only when their current SHA-256 matches the last managed version recorded in the manifest. Pre-existing identical files created outside the installer are accepted without taking ownership. Locally edited or conflicting files are skipped and reported.
 
 Exit codes:
 
@@ -56,7 +56,7 @@ Exit codes:
 - `1`: conflicts, differences, or a pending interrupted transaction require attention (non-conflicting changes still record ownership).
 - `2`: invalid source package, invalid agent frontmatter, invalid manifest, unsafe path/symlink, or another error.
 
-Use `--force` only when the user authorizes replacing conflicting files (install/update only). Before overwriting a conflict, `--force` writes a uniquely named `.bak` copy next to the target. The installer never follows destination symlinks or Windows junctions, even with `--force`.
+Use `--force` only when the user authorizes replacing conflicting files (install/update only). Before overwriting a conflict, `--force` writes a uniquely named `.bak` copy next to the target. The installer never follows destination symlinks or Windows junctions, even with `--force`, and refuses a configuration directory that is itself a link. If a file changes while the installer is working, or another installer is already working on the same target, it stops with exit code `2`; rerun the same command.
 
 `--dry-run` prints planned changes without writing. `--verify` checks installed plugin files against this package without making model calls or modifying files.
 
@@ -71,7 +71,7 @@ Each shipped custom agent sets an Antigravity model tier in YAML frontmatter:
 | `ladder-deep-worker` | `pro` |
 | `ladder-verifier` | `pro` |
 
-Antigravity's custom-agent loader accepts only the tier keywords `inherit`, `flash_lite`, `flash`, and `pro` (raw Gemini 4 model IDs such as `gemini-4-neon` are rejected by the loader and by `scripts/install.py` during preflight). Keep `ladder-verifier` on `pro` rather than `inherit` if you use Orchestrator mode, so Hydrogen execution turns do not inherit Hydrogen to review their own edits.
+Antigravity's custom-agent loader accepts only the tier keywords `inherit`, `flash_lite`, `flash`, and `pro` (raw Gemini 4 model IDs such as `gemini-4-neon` are rejected by the loader and by `scripts/install.py` during preflight). Keep `ladder-verifier` on `pro`, never `inherit`, so Hydrogen execution turns do not inherit Hydrogen to review their own edits.
 
 To customize a role for one machine, edit the installed agent file under `plugins/gemini-agent-ladder/agents/`; future updates preserve edited files and report them as conflicts. To customize for a team, edit `assets/subagents/` or `assets/routing.md` in your copy of the skill and rerun `scripts/install.py`.
 
@@ -90,7 +90,7 @@ python3 /path/to/gemini-agent-ladder/scripts/install.py --uninstall --dry-run
 python3 /path/to/gemini-agent-ladder/scripts/install.py --uninstall
 ```
 
-Removal deletes only manifest-owned unmodified files and cleans up empty plugin directories it leaves behind. Customized files and `.bak` backups remain intact. Pass the same `--project` or `--config-dir` target used during installation.
+Removal deletes only manifest-owned unmodified files and removes the directories that held them once they are empty. Other directories are left alone. Customized files and `.bak` backups remain intact. Pass the same `--project` or `--config-dir` target used during installation.
 
 ## Validation
 

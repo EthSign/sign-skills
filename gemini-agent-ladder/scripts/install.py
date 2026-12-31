@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 from dataclasses import dataclass
 import hashlib
 import json
@@ -121,6 +122,42 @@ def validate_plugin_manifest(data: bytes) -> None:
             raise ValueError(f"Bundled plugin.json missing non-empty {field!r}")
 
 
+def is_link(path: Path) -> bool:
+    """True for a symlink or Windows junction; False when the path does not exist."""
+    try:
+        attributes = path.lstat()
+    except FileNotFoundError:
+        return False
+    return stat.S_ISLNK(attributes.st_mode) or bool(
+        getattr(attributes, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    )
+
+
+@contextlib.contextmanager
+def exclusive(root: Path):
+    """Hold an OS lock for this target, so a second installer cannot take over a live journal."""
+    user = str(os.getuid()) if hasattr(os, "getuid") else "user"
+    key = digest(os.path.normcase(str(root.resolve())).encode("utf-8"))[:16]
+    lock = Path(tempfile.gettempdir()) / f"{NAME}-{user}-{key}.lock"
+    # The file stays behind on purpose: deleting a lock file another process has open would split the lock.
+    descriptor = os.open(lock, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise RuntimeError(f"Another installer is already working on {root}") from exc
+        yield
+    finally:
+        os.close(descriptor)
+
+
 @dataclass
 class Layout:
     root: Path
@@ -129,13 +166,21 @@ class Layout:
 
     @classmethod
     def make(cls, config_dir: str | None, project: str | None) -> Layout:
-        if project:
+        # An empty value is usually an unset shell variable; it must not fall back to the personal target.
+        for option, value in (("--config-dir", config_dir), ("--project", project)):
+            if value is not None and not value.strip():
+                raise ValueError(f"{option} must not be empty")
+        if project is not None:
             proj = Path(project).expanduser().resolve()
             if not proj.is_dir():
                 raise ValueError("--project must name an existing directory")
             root = proj / ".agents"
         else:
-            root = Path(config_dir).expanduser().resolve() if config_dir else (Path.home() / ".gemini" / "config").resolve()
+            chosen = Path(config_dir).expanduser() if config_dir is not None else Path.home() / ".gemini" / "config"
+            # Resolving first would hide a linked root from check().
+            if is_link(chosen):
+                raise ValueError(f"Refusing destination link or junction: {chosen}")
+            root = chosen.resolve()
         if root == Path(root.anchor):
             raise ValueError("Target configuration directory cannot be a filesystem root")
         plugin = root / "plugins" / NAME
@@ -148,28 +193,12 @@ class Layout:
         """Check lexical containment and reject symlinks or junctions along the destination."""
         path.relative_to(self.root)
         current = path
-        while current != self.root:
-            try:
-                attributes = current.lstat()
-            except FileNotFoundError:
-                attributes = None
-            is_link = attributes is not None and (
-                stat.S_ISLNK(attributes.st_mode)
-                or bool(getattr(attributes, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
-            )
-            if is_link:
+        while True:
+            if is_link(current):
                 raise ValueError(f"Refusing destination link or junction: {current}")
+            if current == self.root:
+                break
             current = current.parent
-        # Also verify root itself is not a symlink/junction when it exists.
-        try:
-            root_attr = self.root.lstat()
-        except FileNotFoundError:
-            root_attr = None
-        if root_attr is not None and (
-            stat.S_ISLNK(root_attr.st_mode)
-            or bool(getattr(root_attr, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
-        ):
-            raise ValueError(f"Refusing destination link or junction: {self.root}")
         if not path.resolve().is_relative_to(self.root.resolve()):
             raise ValueError(f"Destination escapes the selected directory: {path}")
         if path.exists() and not path.is_file():
@@ -289,27 +318,22 @@ class Change:
     path: Path
     data: bytes | None
     action: str
+    before: bytes | None  # Content the plan was based on; None means the file did not exist.
     backup: bool = False
 
 
-def prune_empty_plugin_dirs(plugin_dir: Path) -> None:
-    """Remove empty subdirectories inside the plugin directory, plus plugin_dir if empty."""
-    if not plugin_dir.exists() or plugin_dir.is_symlink():
-        return
-    dirs = sorted(
-        (p for p in plugin_dir.rglob("*") if p.is_dir() and not p.is_symlink()),
-        key=lambda p: len(p.parts),
-        reverse=True,
-    )
-    for directory in dirs:
-        try:
-            directory.rmdir()
-        except OSError:
-            pass
-    try:
-        plugin_dir.rmdir()
-    except OSError:
-        pass
+def prune_empty_managed_dirs(layout: Layout, managed: dict[Path, bytes]) -> None:
+    """Remove directories that held managed files and are now empty; never look at any other directory."""
+    directories: set[Path] = set()
+    for path in managed:
+        directory = path.parent
+        while directory != layout.plugin.parent:
+            directories.add(directory)
+            directory = directory.parent
+    for directory in sorted(directories, key=lambda p: len(p.parts), reverse=True):
+        if not is_link(directory):
+            with contextlib.suppress(OSError):
+                directory.rmdir()
 
 
 def execute(changes: list[Change], layout: Layout, dry_run: bool) -> None:
@@ -318,10 +342,14 @@ def execute(changes: list[Change], layout: Layout, dry_run: bool) -> None:
         print(f"{'would ' if dry_run else ''}{change.action}: {change.path}")
         if dry_run:
             continue
-        if change.backup:
+        current = change.path.read_bytes() if change.path.exists() else None
+        if current != change.before:
+            raise RuntimeError(f"File changed during the operation and was left alone: {change.path}; "
+                               "rerun the same command")
+        if change.backup and current is not None:
             backup = change.path.with_name(f"{change.path.name}.{uuid.uuid4().hex[:12]}.bak")
             layout.check(backup)
-            write_atomic(backup, change.path.read_bytes())
+            write_atomic(backup, current)
             print(f"backup: {backup}")
         if change.data is None:
             change.path.unlink(missing_ok=True)
@@ -338,13 +366,20 @@ def maintain(
     verify: bool = False,
     uninstall: bool = False,
 ) -> int:
+    # Read-only modes take no lock: they change nothing.
+    with contextlib.nullcontext() if dry_run or verify else exclusive(layout.root):
+        return _maintain(source, layout, dry_run=dry_run, force=force, verify=verify, uninstall=uninstall)
+
+
+def _maintain(source: Path, layout: Layout, *, dry_run: bool, force: bool, verify: bool, uninstall: bool) -> int:
     desired = layout.removal_targets() if uninstall else layout.desired(source)
     manifest_path = layout.root / f"{NAME}.manifest.json"
     journal_path = layout.root / f"{NAME}.transaction.json"
     layout.check(manifest_path)
     layout.check(journal_path)
 
-    if journal_path.exists():
+    recovered = journal_path.exists()
+    if recovered:
         if dry_run or verify:
             print("pending interrupted operation: run install or uninstall to recover ownership")
             return 1
@@ -352,6 +387,7 @@ def maintain(
 
     manifest = load_manifest(manifest_path, layout, desired)
     owned: dict[str, str] = dict(manifest["files"])  # type: ignore[arg-type]
+    installed_before = bool(owned) or recovered
     changes: list[Change] = []
     issues: list[str] = []
 
@@ -365,6 +401,11 @@ def maintain(
             print(f"verified: installed Antigravity plugin matches this package ({layout.plugin})")
         return int(bool(issues))
 
+    installed_source = source.resolve() == layout.skill.resolve()
+
+    def is_own_source(path: Path) -> bool:
+        return installed_source and path.is_relative_to(layout.skill)
+
     for path, expected in desired.items():
         key = layout.key(path)
         existing = path.read_bytes() if path.exists() else None
@@ -375,30 +416,38 @@ def maintain(
             if existing is None:
                 owned.pop(key)
             elif digest(existing) == owned[key]:
-                changes.append(Change(path, None, "remove"))
+                changes.append(Change(path, None, "remove", existing))
                 owned.pop(key)
             else:
                 issues.append(f"preserved customized file: {path}")
+        elif existing == expected and managed and digest(existing) != owned[key] and is_own_source(path):
+            # Running from the installed copy: the file is its own source, so a match proves nothing.
+            issues.append(f"preserved customized file: {path}")
         elif existing == expected:
             print(f"unchanged: {path}")
             if managed:
                 owned[key] = digest(expected)
         elif existing is None or (managed and digest(existing) == owned[key]):
-            changes.append(Change(path, expected, "create" if existing is None else "update"))
+            changes.append(Change(path, expected, "create" if existing is None else "update", existing))
             owned[key] = digest(expected)
         elif force:
-            changes.append(Change(path, expected, "replace", backup=True))
+            changes.append(Change(path, expected, "replace", existing, backup=True))
             owned[key] = digest(expected)
         else:
             issues.append(f"skipped conflicting or customized file: {path}")
 
     new_manifest = {"schema": 1, "files": owned}
+    recorded = manifest_path.read_bytes() if manifest_path.exists() else None
     if owned:
         data = (json.dumps(new_manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
-        if not manifest_path.exists() or manifest_path.read_bytes() != data:
-            changes.append(Change(manifest_path, data, "record ownership"))
-    elif manifest_path.exists():
-        changes.append(Change(manifest_path, None, "remove manifest"))
+        if recorded != data:
+            changes.append(Change(manifest_path, data, "record ownership", recorded))
+    elif recorded is not None:
+        changes.append(Change(manifest_path, None, "remove manifest", recorded))
+    if uninstall:
+        # The installed copy may be the script now running; keep it until last so an interrupted run can be repeated.
+        script = layout.skill / "scripts/install.py"
+        changes.sort(key=lambda change: change.path == script)
 
     for issue in issues:
         print(issue)
@@ -407,8 +456,8 @@ def maintain(
         journal = {"schema": 1, "before": manifest, "after": new_manifest}
         write_atomic(journal_path, (json.dumps(journal, indent=2, sort_keys=True) + "\n").encode("utf-8"))
     execute(changes, layout, dry_run)
-    if uninstall and not dry_run:
-        prune_empty_plugin_dirs(layout.plugin)
+    if uninstall and not dry_run and installed_before:
+        prune_empty_managed_dirs(layout, desired)
     if changes and not dry_run:
         journal_path.unlink()
     if not changes and not issues:

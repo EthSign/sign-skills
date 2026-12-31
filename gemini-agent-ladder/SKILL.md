@@ -13,7 +13,7 @@ Antigravity's built-in **Orchestrator** mode already pairs a frontier planner (G
 
 - **When running in Orchestrator mode:** Keep sequential single-slice edits and routine single-thread test loops in the main session so Orchestrator executes them directly on Hydrogen. Use the ladder for what Orchestrator does not do: context-isolated read-only scouting (`ladder-scout`), **parallel** disjoint implementation slices (`ladder-worker`), isolated deep debugging/migrations (`ladder-deep-worker`), and clean-context adversarial verification (`ladder-verifier` pinned to `pro`—never `inherit`, because an `inherit` subagent spawned during a Hydrogen execution turn inherits Hydrogen and reviews its own edits).
 - **When running on a pinned frontier model** (such as Gemini 4 Neon or Gemini 4 Carbon without Orchestrator): There is no automatic executor down-shifting, so delegate both bounded read-only lookups (`ladder-scout`) and scoped routine edits/tests (`ladder-worker`) whenever the quota or latency benefit exceeds startup cost.
-- **When running on Gemini 4 Hydrogen** (or plans where `pro` is unavailable): Use `ladder-scout` (`flash_lite`) for context isolation and parallel searches. Escalate genuinely hard reasoning or verification to `pro` when available on the active plan; if `pro` is unavailable, disclose the limitation and continue on `inherit` or locally.
+- **When running on Gemini 4 Hydrogen** (or plans where `pro` is unavailable): Use `ladder-scout` (`flash_lite`) for context isolation and parallel searches. Escalate genuinely hard reasoning or verification to `pro` when available on the active plan. If `pro` is unavailable, disclose the limitation and continue hard reasoning on `inherit` or locally, but do verification only locally.
 
 ## Route work
 
@@ -28,7 +28,8 @@ Antigravity's `invoke_subagent`, `run_workflow`, and custom-agent frontmatter ex
 
 - Start at the lightest tier likely to finish correctly, factoring in verification and retry cost.
 - For `ladder-scout`, step up to `Model: "flash"` if a search spans complex cross-module wiring where `flash_lite` would miss nuance.
-- For `ladder-deep-worker` or `ladder-verifier`, default to `Model: "pro"`. When the parent is already pinned to a stronger direct model (such as Gemini 4 Carbon or Neon XHigh, **not** Orchestrator) and the task warrants it, `Model: "inherit"` may be used intentionally. Never rely on `inherit` for `ladder-verifier` under Orchestrator.
+- For `ladder-deep-worker`, default to `Model: "pro"`. When the parent is already pinned to a stronger direct model (such as Gemini 4 Carbon or Neon XHigh, **not** Orchestrator) and the task warrants it, `Model: "inherit"` may be used intentionally.
+- For `ladder-verifier`, always use `Model: "pro"`, never `inherit`, in every session type. If `pro` is unavailable, review in the main session and say that no independent verification took place.
 - Plan and integrate in the main agent. Launch independent read-only scouts or disjoint workers concurrently in one turn. Start with up to two workers; add more only when each has a distinct, bounded slice and the speedup or isolation justifies the overhead.
 - Give concurrent writers disjoint file ownership. Use `Workspace: "share"` (or `"branch"` when a full clone is needed) when concurrent edits or builds would collide in the shared working copy. Remember that `manage_subagents(action="kill")` deletes `share`/`branch` workspaces immediately, so merge or extract edits before killing a worker.
 - Keep delegation one level deep: the main agent coordinates, and the four ladder roles return results without spawning children.

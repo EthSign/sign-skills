@@ -1,0 +1,4 @@
+interface:
+  display_name: "Google Doc Editor"
+  short_description: "Edit any Google Doc fast, as text, without losing anything"
+  default_prompt: "Use $google-doc-editor to change this Google Doc, check the result, and show me what changed."

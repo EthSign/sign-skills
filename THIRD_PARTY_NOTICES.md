@@ -19,6 +19,19 @@
 - The Python runner and tests are newly implemented, not a copied third-party bridge or SDK. No additional third-party runtime package or license grant is introduced.
 - Protocol and installation references are linked in [`codex-delegator/README.md`](codex-delegator/README.md).
 
+## Codex Agent Ladder
+
+- New local implementation of tiered Codex delegation, inspired by the adjacent Claude Agent Ladder proposal.
+- The Codex profiles, routing instructions, installer, and tests were implemented for this skill. No copied third-party bridge, SDK, runtime package, or additional license grant is introduced.
+- Configuration, installation, and validation references are linked in [`codex-agent-ladder/README.md`](codex-agent-ladder/README.md).
+
+
+## Google Doc Editor
+
+- New local implementation. No third-party code is copied or bundled.
+- `setup` installs `google-auth` (Apache-2.0), `requests` (Apache-2.0) and `Pillow` (MIT-CMU) from PyPI into a private environment on the user's computer. Poppler is installed by the user and called as a separate program.
+- Setup references are in [`google-doc-editor/README.md`](google-doc-editor/README.md).
+
 ## Gemini Agent Ladder
 
 - New local Antigravity-native implementation inspired by Sign's `claude-agent-ladder` and `codex-agent-ladder` skills.

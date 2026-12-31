@@ -265,6 +265,100 @@ class InstallationTests(unittest.TestCase):
             self.run_install(force=True)
         self.assertEqual(list(outside.iterdir()), [])
 
+    def link_directory(self, link: Path, target: Path) -> None:
+        if os.name == "nt":  # Junctions need no privilege, unlike symlinks.
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
+        else:
+            link.symlink_to(target, target_is_directory=True)
+
+    def test_edit_in_installed_copy_is_not_claimed_by_rerunning_it(self) -> None:
+        self.assertEqual(self.run_install(), 0)
+        self.source = self.layout.skill
+        skill = self.source / "SKILL.md"
+        edited = skill.read_bytes() + b"\nMy local note.\n"
+        skill.write_bytes(edited)
+        self.assertEqual(self.run_install(), 1)
+        self.assertEqual(self.run_install(uninstall=True), 1)
+        self.assertEqual(skill.read_bytes(), edited)
+
+    def test_uninstall_leaves_unrelated_directories_and_junction_targets(self) -> None:
+        self.assertEqual(self.run_install(), 0)
+        outside = self.root / "outside"
+        (outside / "empty").mkdir(parents=True)
+        (self.layout.plugin / "mine").mkdir()
+        self.link_directory(self.layout.plugin / "linked", outside)
+        self.assertEqual(self.run_install(uninstall=True), 0)
+        self.assertTrue((outside / "empty").is_dir())
+        self.assertTrue((self.layout.plugin / "mine").is_dir())
+        self.assertTrue((self.layout.plugin / "linked" / "empty").is_dir())
+        self.assertFalse(self.layout.skill.exists())
+
+    def test_uninstall_without_an_installation_removes_nothing(self) -> None:
+        (self.layout.plugin / "agents").mkdir(parents=True)
+        self.assertEqual(self.run_install(uninstall=True), 0)
+        self.assertTrue((self.layout.plugin / "agents").is_dir())
+
+    def test_linked_config_root_is_refused(self) -> None:
+        outside = self.root / "outside"
+        outside.mkdir()
+        self.link_directory(self.target, outside)
+        with self.assertRaisesRegex(ValueError, "link or junction"):
+            installer.Layout.make(str(self.target), None)
+
+    def test_empty_target_argument_is_refused(self) -> None:
+        for option in ("--project", "--config-dir"):
+            with self.subTest(option=option), contextlib.redirect_stderr(io.StringIO()) as err, \
+                 mock.patch.object(installer, "maintain") as maintain:
+                self.assertEqual(installer.main([option, "", "--uninstall"]), 2)
+                self.assertIn("must not be empty", err.getvalue())
+                maintain.assert_not_called()
+
+    def test_file_edited_after_planning_is_left_alone(self) -> None:
+        original = installer.execute
+        custom = b"saved while the installer was running\n"
+
+        def edit_then_execute(changes, layout, dry_run):
+            self.worker().parent.mkdir(parents=True, exist_ok=True)
+            self.worker().write_bytes(custom)
+            original(changes, layout, dry_run)
+
+        for kwargs in ({}, {"uninstall": True}):
+            with self.subTest(**kwargs):
+                if kwargs:
+                    self.worker().unlink()
+                    self.assertEqual(self.run_install(), 0)
+                with mock.patch.object(installer, "execute", side_effect=edit_then_execute):
+                    with self.assertRaisesRegex(RuntimeError, "changed during"):
+                        self.run_install(**kwargs)
+                self.assertEqual(self.worker().read_bytes(), custom)
+                self.run_install(**kwargs)
+                self.assertEqual(self.worker().read_bytes(), custom)
+
+    def test_second_installer_on_the_same_target_is_refused(self) -> None:
+        with installer.exclusive(self.layout.root):
+            result = subprocess.run(
+                [sys.executable, str(self.source / "scripts/install.py"), "--config-dir", str(self.target)],
+                capture_output=True,
+                text=True,
+            )
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("Another installer", result.stderr)
+        self.assertFalse(self.target.exists())
+
+    def test_uninstall_interrupted_near_the_end_can_be_repeated_from_the_installed_copy(self) -> None:
+        self.assertEqual(self.run_install(), 0)
+        self.source = self.layout.skill
+        script = self.source / "scripts/install.py"
+        self.interrupt_after(lambda change: change.action == "remove manifest", uninstall=True)
+        self.assertTrue(script.exists())
+        result = subprocess.run(
+            [sys.executable, str(script), "--config-dir", str(self.target), "--uninstall"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(self.layout.plugin.exists())
+
     def test_verify_does_not_modify_files(self) -> None:
         self.assertEqual(self.run_install(), 0)
         self.worker().unlink()
