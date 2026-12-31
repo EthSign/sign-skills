@@ -102,11 +102,11 @@ def fail(meta, status, **details):
     meta.update(details, complete=False)
 
 
-def disable_filters(repo):
-    """Git options that switch off every configured clean, smudge and process filter.
+def filters_off(repo):
+    """Settings that switch off every clean, smudge and process filter configured for a repository.
 
-    Attributes in the copy are written by the task, and Git runs outside the sandbox when the wrapper
-    reads the result: an attribute must not be able to start a program there.
+    Attributes in the copy come from the task or the commit, and Git runs outside the sandbox when the
+    wrapper prepares the copy and reads the result: an attribute must not start a program there.
     """
     query = core.run_capture([core.git_executable(), "-C", str(repo), "config", "--null", "--name-only", "--get-regexp",
                               r"^filter\..*\.(clean|smudge|process|required)$"],
@@ -114,14 +114,11 @@ def disable_filters(repo):
     if query.returncode not in (0, 1):
         raise RuntimeError("Git filter query failed: " + query.stderr.decode("utf-8", "replace")[:2000])
     drivers = {os.fsdecode(key)[len("filter."):].rsplit(".", 1)[0] for key in query.stdout.split(b"\0") if key}
-    options = []
-    for driver in sorted(drivers):
-        # git -c splits at the first "=", so such a name would leave its driver active.
-        if not driver or "=" in driver or not driver.isprintable():
-            raise ValueError("Unsupported Git filter name in the configuration")
-        for setting in ("clean=", "smudge=", "process=", "required=false"):
-            options += ["-c", f"filter.{driver}.{setting}"]
-    return tuple(options)
+    # git -c splits at the first "=", so such a name would leave its driver active.
+    if any(not driver or "=" in driver or not driver.isprintable() for driver in drivers):
+        raise ValueError("Unsupported Git filter name in the configuration")
+    return [(f"filter.{driver}.{name}", value) for driver in sorted(drivers)
+            for name, value in (("clean", ""), ("smudge", ""), ("process", ""), ("required", "false"))]
 
 
 def create_workspace(state, workspace):
@@ -130,55 +127,83 @@ def create_workspace(state, workspace):
     if Path(os.fsdecode(core.git(repo, "rev-parse", "--show-toplevel")).strip()).resolve() != repo:
         raise ValueError("--repo must name the repository root")
     store = state.store = core.SnapshotStore(repo, state.temporary / "git")
-    store.OPTIONS = (*store.OPTIONS, *disable_filters(repo))
+    store.OPTIONS = (*store.OPTIONS, *as_flags(f"{name}={value}" for name, value in filters_off(repo)))
     head = state.head = core.revision(repo, state.args.head or "HEAD")
     if store.has_gitlink(head):
         raise ValueError("Submodules are not supported in task mode")
     store.materialize(head, workspace)
-    store.attach_git(workspace, head, head)
-    # The commit is in the source objects; the store's own directory goes away after the run.
-    store.write_alternates(workspace / ".git" / "objects", store.source_objects)
+    # Its own .git, borrowing only the source objects: no refs, remotes or configuration of the source.
+    core.git(workspace, "init", "--quiet", "--template=", *(["--object-format=sha256"] if len(head) == 64 else []))
+    private = workspace / ".git"
+    (private / "objects" / "info").mkdir(parents=True, exist_ok=True)
+    store.write_alternates(private / "objects", store.source_objects)
+    (private / "HEAD").write_text(head + "\n", encoding="ascii")
+    settings = filters_off(workspace)
     for name in ("core.autocrlf", "core.eol"):
         # Otherwise `git status` in the copy could show every file as changed.
         value = core.run_capture([core.git_executable(), "-C", str(repo), "config", "--get", name],
                                  timeout=core.GIT_TIMEOUT, env=core.git_environment()).stdout.decode().strip()
         if value:
-            core.git(workspace, "config", name, value)
+            settings.append((name, value))
+    for name, value in settings:
+        core.git(workspace, "config", name, value)
+    core.git(workspace, "read-tree", head)
     core.git(workspace, "update-index", "-q", "--refresh")
 
 
-def refuse_uncapturable(workspace, ignored):
-    """Refuse what Git would silently leave out of a tree, or follow out of the workspace."""
-    pending = [workspace]
+def scan(workspace):
+    """Return (every file path as spelled on disk, every nested .git), without following any link."""
+    files, nested, pending = set(), [], [workspace]
     while pending:
         with os.scandir(pending.pop()) as entries:
             for entry in entries:
                 path = Path(entry.path)
                 name = path.relative_to(workspace).as_posix()
-                if name.lower() == ".git" or name + "/" in ignored:
-                    continue
                 if entry.name.lower() == ".git":
-                    raise ValueError("The task created a nested Git repository: " + name)
-                if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
-                    continue
-                if entry.stat(follow_symlinks=False).st_file_attributes & FILE_ATTRIBUTE_REPARSE_POINT:
+                    if name.lower() != ".git":
+                        nested.append(name)
+                elif entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                    files.add(name)
+                elif entry.stat(follow_symlinks=False).st_file_attributes & FILE_ATTRIBUTE_REPARSE_POINT:
+                    # Git would walk through it and read files outside the workspace.
                     raise ValueError("The task created a directory junction: " + name)
-                pending.append(path)
+                else:
+                    pending.append(path)
+    return files, nested
+
+
+def respell(store, index, files):
+    """Give tracked files the spelling they have on disk; Git on Windows would keep the old one."""
+    on_disk = {name.lower(): name for name in files}
+    for row in store.git("ls-files", "--stage", "-z", index=index).split(b"\0"):
+        if row:
+            details, name = row.split(b"\t", 1)
+            mode, blob, _ = details.decode().split()
+            name = os.fsdecode(name)
+            actual = on_disk.get(name.lower(), name)
+            if name not in files and actual != name:
+                store.git("update-index", "--force-remove", "--", name, index=index)
+                store.git("update-index", "--add", "--cacheinfo", f"{mode},{blob},{actual}", index=index)
 
 
 def collect(state, workspace):
     """Record what is on disk against the starting commit, whatever the task or its Git state says."""
     store, head = state.store, state.head
+    files, nested = scan(workspace)  # Before Git looks at anything the task wrote.
     location = ("--git-dir=" + store.git_dir, "--work-tree=" + str(workspace))
     index = store.index()
     store.git("read-tree", head, index=index)
+    respell(store, index, files)
 
     def listed(*options):
         output = store.git(*location, "ls-files", "-z", *options, index=index)
         return [os.fsdecode(name) for name in output.split(b"\0") if name]
 
     ignored = listed("--others", "--ignored", "--exclude-standard", "--directory")
-    refuse_uncapturable(workspace, set(ignored))
+    # Git leaves the contents of a .git directory out of a tree without saying so.
+    nested = [name for name in nested if not any(folder.endswith("/") and name.startswith(folder) for folder in ignored)]
+    if nested:
+        raise ValueError("The task created a nested Git repository: " + nested[0])
     size = 0
     for name in {*listed("--others", "--exclude-standard"), *listed("--modified")}:
         path = workspace / name
@@ -352,10 +377,15 @@ def run(provider, args):
         scratch.mkdir()
         meta.update(workspace=str(workspace), scratch=str(scratch), head=state.head)
         environment = {**core.git_environment(), **dict.fromkeys(("TEMP", "TMP", "TMPDIR"), str(scratch))}
+        # The run ignores the user's Codex configuration, but the commands behind the checks have no such
+        # option. An empty Codex home gives them the same configuration as the run.
+        home = state.temporary / "codex-home"
+        home.mkdir()
+        check_environment = {**environment, "CODEX_HOME": str(home)}
         profile = "codex-delegator-task-" + uuid.uuid4().hex
         values = configuration(state, profile, workspace, scratch)
-        verify_profile(state, values, profile, workspace, environment)
-        verify_sandbox(state, values, profile, workspace, scratch, environment)
+        verify_profile(state, values, profile, workspace, check_environment)
+        verify_sandbox(state, values, profile, workspace, scratch, check_environment)
         meta["sandbox_verified"] = True
         core.write_json(run_dir / "schema.json", TASK_SCHEMA)
         prompt = task_prompt(state, workspace, scratch, objective)

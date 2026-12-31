@@ -209,6 +209,39 @@ class TaskTests(Harness):
         self.assertEqual(code, 0, meta)
         self.assertFalse(marker.exists())
 
+    def test_committed_attributes_cannot_start_a_filter_during_preparation(self):
+        repo, _ = self.repository()
+        (repo / ".gitattributes").write_text("* filter=trap\n", encoding="utf-8")
+        core.git(repo, "add", ".")
+        core.git(repo, "commit", "-m", "attributes")
+        marker, settings = self.root / "filter-ran", self.root / "global-config"
+        trap = f'echo ran > "{marker.as_posix()}"; cat'
+        for name in ("clean", "smudge"):
+            core.git(repo, "config", "--file", str(settings), f"filter.trap.{name}", trap)
+        code, meta, _ = self.task(extra=["--dry-run"], repo=repo, env={"GIT_CONFIG_GLOBAL": str(settings)})
+        self.assertEqual(code, 0, meta)
+        self.assertFalse(marker.exists())
+
+    def test_case_only_rename_is_recorded(self):
+        repo, _ = self.repository()
+        (repo / "Sub").mkdir()
+        (repo / "Sub" / "Widget.txt").write_text("same\n", encoding="utf-8")
+        core.git(repo, "add", ".")
+        core.git(repo, "commit", "-m", "widget")
+        _, meta, _ = self.task("task_case", repo=repo)
+        changes = self.changes(meta)
+        self.assertEqual((changes.get("Sub/Widget.txt"), changes.get("sub/widget.txt")), ("deleted", "added"))
+
+    def test_junction_is_refused_even_where_git_ignores_it(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "private.txt").write_text("not ours", encoding="utf-8")
+        code, meta, directory = self.task("task_junction", env={"DELEGATOR_TEST_OUTSIDE": str(outside)})
+        self.assertEqual((code, meta["status"]), (1, "evidence_failed"))
+        self.assertIn("junction", meta["evidence_error"])
+        self.assertFalse((directory / "task.patch").exists())
+        self.assertTrue((outside / "private.txt").exists())
+
     def test_unconfirmed_termination_withholds_the_evidence(self):
         real = windows_job.WindowsJob.terminate
 

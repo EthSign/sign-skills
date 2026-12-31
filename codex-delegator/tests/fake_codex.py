@@ -23,6 +23,7 @@ if args == ["--version"]:
 if args == ["login", "status"]:
     sys.exit(0 if os.environ.get("DELEGATOR_TEST_AUTH", "1") == "1" else 1)
 if args[0] == "app-server":
+    assert not list(Path(os.environ["CODEX_HOME"]).iterdir())  # No user configuration, as in the run.
     # Task mode asks twice: once with its permission profile left undefined, once with it defined.
     settings = dict(value.split("=", 1) for flag, value in zip(args, args[1:]) if flag == "-c")
     profile = json.loads(settings["default_permissions"])
@@ -79,6 +80,13 @@ if task:
     else:
         (here / "a.txt").write_text("implemented\n", encoding="utf-8")
         (here / "new 测试.bin").write_bytes(b"\x00\xffnew\n")
+    if mode == "task_case":
+        (here / "Sub").rename(here / "sub")
+        (here / "sub" / "Widget.txt").rename(here / "sub" / "widget.txt")
+    if mode == "task_junction":
+        (here / ".gitignore").write_text("linked\n", encoding="utf-8")
+        subprocess.run(["cmd", "/c", "mklink", "/J", "linked", os.environ["DELEGATOR_TEST_OUTSIDE"]],
+                       check=True, stdout=subprocess.DEVNULL)
     if mode == "task_ignored":
         (here / ".gitignore").write_text("hidden*\n", encoding="utf-8")
         (here / "hidden.txt").write_text("not in the patch", encoding="utf-8")

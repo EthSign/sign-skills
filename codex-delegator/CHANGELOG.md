@@ -10,7 +10,7 @@ Reviews are unchanged.
 
 ### Validation
 
-- Offline tests on Windows with Python 3.10: 87 tests, 80 passed and 7 skipped. The 17 task tests include an orphaned background process, inherited Git variables, hidden Git state, renames, and filters.
+- Offline tests on Windows with Python 3.10: 90 tests, 83 passed and 7 skipped. The 20 task tests include an orphaned background process, inherited Git variables, hidden Git state, renames, junctions, and filters.
 - Against `codex-cli 0.172.0` on Windows: real tasks with `gpt-6.3-astra` edited and tested a small repository and left its `.git` byte-identical. In the same sandbox, without a model, writes to the source repository, the run directory, the copy's `.git`, and the home directory were refused, network access was refused, and a background process was gone when the run ended.
 - Not run for this version: macOS and Linux, where task mode refuses to start.
 
