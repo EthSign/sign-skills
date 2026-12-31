@@ -22,6 +22,18 @@ if args == ["--version"]:
     sys.exit(0)
 if args == ["login", "status"]:
     sys.exit(0 if os.environ.get("DELEGATOR_TEST_AUTH", "1") == "1" else 1)
+if args[0] == "sandbox":
+    # Stands in for the sandboxed shell that the Windows preflight runs in its own directory.
+    if mode == "sandbox_blocked":
+        print("rejected: blocked by policy", file=sys.stderr)
+        sys.exit(1)
+    if mode == "sandbox_hang":
+        time.sleep(30)
+    if mode == "sandbox_writable":
+        Path("written.txt").write_text("x", encoding="utf-8")
+    if mode != "sandbox_silent":
+        print(Path("evidence.txt").read_text(encoding="ascii"))
+    sys.exit(0)
 assert args[0] == "exec", args
 if mode == "no_stdin":
     time.sleep(30)
