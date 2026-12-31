@@ -33,7 +33,7 @@ Read `result.json` first. The run is complete only if it has `status` `complete`
 
 1. Read `task.patch` and compare it with the scope you gave. Check `ignored_paths` for anything the task needed.
 2. Rerun the important tests yourself, in the workspace or after applying the patch.
-3. If the user authorized integrating it, check that the checkout has not moved on, then run `git apply --binary task.patch` there.
+3. If the user authorized integrating it, check that the checkout has not moved on, then run `git apply --binary task.patch` there. On Windows, Git refuses the whole patch, and changes nothing, if it renames a file only by letter case. In that case add `--exclude=OLD --exclude=NEW` for that file, run `git mv OLD NEW`, and copy its new content from `workspace/`.
 4. Delete the run directory once the user no longer needs it. Nothing in the source repository refers to it.
 
 `evidence_failed` means that the result could not be recorded, for example because the task created a nested Git repository or a directory junction, or changed more than 64 MiB. The workspace is still there to inspect. `cleanup_failed` with a `process_cleanup_error` means that a process may still be running: do not trust or reuse the workspace until that is settled. After a timeout, an interruption, or any run with `codex_start_attempted` `true`, do not start again without the user's approval. If it is `false`, no model was started and nothing was kept; fix the reported problem and run again.
